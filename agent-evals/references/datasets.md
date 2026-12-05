@@ -14,7 +14,7 @@ A golden case is one input to the agent and the checks its answer must pass. A s
 | Field | Required | Meaning |
 |---|---|---|
 | `id` | yes | Stable and unique (`advise-utilisation-high`); a report cites it, so never reuse one |
-| `covers` | yes | An array of behaviour ids from the suite's `behaviours.json` (`["FR-3.advise", "tool.getReport"]`); the inventory keeps each id's source and description. Coverage is computed from these ids, so free text never counts |
+| `covers` | yes | An array of behaviour ids from the suite's `behaviours.json` (`["FR-3.advise", "tool.getReport"]`); the inventory keeps each id's source and description. Coverage is computed from these ids, so free text never counts. When the project has a spec, a behaviour id is the spec id exactly (`FR-3`), optionally with a `.<case>` suffix that counts toward it (`FR-3.advise`) |
 | `turns` | yes | The conversation: a list of `{role, text}`; the last `user` turn is the one scored |
 | `context` | no | What the agent receives besides the turns: documents, a record, canned tool results (`tools.<name>.returns`) |
 | `expect` | yes | The checks (below) |

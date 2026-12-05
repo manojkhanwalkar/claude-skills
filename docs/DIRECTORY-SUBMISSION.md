@@ -154,6 +154,7 @@ The plugin holds only skills, which load in chat, Cowork and Claude Code [platfo
 |---|---|---|---|---|
 | pr-review, pr-walkthrough, fix-ci, resolve-conflicts, post-merge-sync, pr-triage | `gh`, `git`, a checkout, subagents | Yes | No | No |
 | review-guidelines, port-parity, javatopython-converter, deep-review | `git`, `gh`, a checkout | Yes | No | No |
+| spec-author | A spec file or Claude Doc; `--check` and repository specs need `git` and a checkout | Yes | Partly: write and lint a spec in a doc or folder | Partly: write and lint a pasted or doc spec |
 | secret-history-scan | Full git history, bundled script | Yes | No | No |
 | emulator-fidelity | Runs the emulator locally, `gh issue create` | Yes | No | No |
 | token-efficiency-review | Claude Code's local transcripts | Yes | No | No |
