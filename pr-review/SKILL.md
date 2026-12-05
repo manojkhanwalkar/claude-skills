@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: Review a PR end to end and merge it - walkthrough, one independent review and security pass, fixes with tests, findings table, green CI, squash-merge. Use for "review and merge PR N". Not for a whole codebase (deep-review) or red CI (fix-ci). Args - [PR] [--no-merge] [--max-findings N].
+description: Review a PR end to end and merge - one review and security pass, fixes with tests, findings table, green CI, squash-merge. Not for a codebase (deep-review). Args - [PR] [--no-merge]
 license: Apache-2.0
 ---
 

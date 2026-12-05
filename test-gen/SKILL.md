@@ -1,6 +1,6 @@
 ---
 name: test-gen
-description: Raise unit-test coverage to the target (95% default) with behaviour tests that pass a mutation check, gaps ranked by risk. Use to add tests or meet a coverage gate. Not for failing tests (fix-ci). Args - [path] [--target PERCENT] [--diff [base]] [--no-mutation].
+description: Raise unit-test coverage to target (95% default) with tests that pass a mutation check, gaps ranked by risk. Not for failing tests (fix-ci). Args - [path] [--target PERCENT] [--diff [base]]
 license: Apache-2.0
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: post-merge-sync
-description: After PRs merge - update the design doc and diagram, keep the AGENTS.md layout current, keep merge counters and start deep-review when due, record port follow-ups, clean up branches. Use right after a merge. Not for merging (pr-review). Args - [PR] [--dry-run] [--no-docs] [--no-cleanup].
+description: After a merge - update design doc and diagram, AGENTS.md layout, merge counters (start deep-review when due), clean branches. Not for merging (pr-review). Args - [PR] [--dry-run] [--no-docs]
 license: Apache-2.0
 ---
 
@@ -63,7 +63,7 @@ Skip with `--no-docs`.
 
 Work on the batch, not PR by PR: read the doc and the diagram once, make every PR's changes, and write each once (one docs `batch` call, one diagram publish), so several merges cost one round.
 
-1. **Design doc.** Load the `anthropic-skills:docs` skill (or the docs connector's guide) once per session, before the first docs call, and read the doc (only the changes since your last read, if you read it this session).
+1. **Design doc.** In the main session, never in a background agent: load the `anthropic-skills:docs` skill (or only the docs connector's guide topics you need) once per session, before the first docs call, and don't reload it, and read the doc (only the changes since your last read, if you read it this session).
    - If a PR's only follow-up is its change-log row, add the row and nothing else.
    - Otherwise change only the sections Phase 2 named. State what is true now, not the history of how it changed, and keep the doc's headings, tables and voice.
    - **Never edit a Spec section or tab** (requirements, rules, decisions): a merge that seems to diverge from it is reported as possible drift, with `spec-author --check` recommended. Only the user, through `spec-author`, changes the spec.

@@ -1,6 +1,6 @@
 ---
 name: port-parity
-description: Keep a port in step with its source - find contract changes since the parity baseline, port them in a reviewed PR, record the new baseline. Use to sync a port. Not for a first conversion (javatopython-converter). Args - [--source PATH] [--target PATH] [--since SHA] [--report-only].
+description: Keep a port in step with its source - port contract changes since the baseline in a reviewed PR. Not for a first port (javatopython-converter). Args - [--source P] [--target P] [--since SHA]
 license: Apache-2.0
 ---
 

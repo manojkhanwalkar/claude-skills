@@ -1,6 +1,6 @@
 ---
 name: emulator-fidelity
-description: Find where a cloud emulator (AWS Emulator by default) differs from the real service, prove it from the docs, and file one issue each within a cap; --recheck closes fixed ones. Not for testing your own code. Args - [SERVICES] [--cap N] [--report-only] [--version V] [--recheck].
+description: Find where a cloud emulator differs from the real service, prove it from docs, file capped issues; --recheck closes fixed ones. Args - [SERVICES] [--cap N] [--report-only] [--recheck]
 license: Apache-2.0
 ---
 
@@ -117,7 +117,7 @@ Not worth filing: wording differences in error messages (unless code commonly pa
 
 Take each candidate all the way through before testing the next area. Don't collect a batch and file at the end: the user wants each issue as soon as it is confirmed, and a session can end early (usage limits) with nothing filed.
 
-1. **Document AWS's behaviour:** find the API reference or user guide page that states it, and keep the URL.
+1. **Document AWS's behaviour:** find the API reference or user guide page that states it, and keep the URL and the sentence that states it. Fetch a page once per session with a focused question, and reuse the kept sentence instead of fetching again.
 2. **Check it isn't known** (Phase 2): the known-gaps files, then GitHub issues.
 3. **Reproduce twice on fresh emulator runs of the newest release** (and on `--version` V if given), with identical results. Minimise to the shortest CLI or curl commands that show it, starting from an emulator start.
 4. **File it as its own issue** (skip with `--report-only`). One difference per issue; cases that share one API's validation may share an issue. Use the format below with `gh issue create -R aws/aws-emulator --title ... --body-file ...`.

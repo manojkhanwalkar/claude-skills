@@ -1,6 +1,6 @@
 ---
 name: ada-compatibility
-description: WCAG 2.2 AA (ADA) review and fixes for web and mobile UI - labels, keyboard, focus, contrast, forms. Use for UI changes, a11y, WCAG. Not for accessibility law (digital-regulation-check). Args - [path] [--diff [base]] [--fix] [--out FILE].
+description: WCAG 2.2 AA (ADA) review and fixes for UI - labels, keyboard, focus, contrast. Use for a11y. Not for accessibility law (digital-regulation-check). Args - [path] [--diff [base]] [--fix]
 license: Apache-2.0
 ---
 

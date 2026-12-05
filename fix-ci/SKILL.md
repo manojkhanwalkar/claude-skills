@@ -1,6 +1,6 @@
 ---
 name: fix-ci
-description: Get red CI green on a PR or the default branch by fixing the real cause - logs, reproduce, fix with a test - without weakening checks. Use when CI fails. Not for reviews (pr-review) or conflicts (resolve-conflicts). Args - [PR] [--default-branch] [--max-attempts N] [--report-only].
+description: Get red CI green by fixing the real cause with a test, never weakening checks. Not for reviews (pr-review) or conflicts (resolve-conflicts). Args - [PR] [--default-branch] [--report-only]
 license: Apache-2.0
 ---
 

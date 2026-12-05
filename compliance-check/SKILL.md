@@ -1,6 +1,6 @@
 ---
 name: compliance-check
-description: Check code for SOX ITGCs, PII and PCI DSS - audit trails, money, access, PII masking, stored CVV. Use for personal data, payments, ledgers, audit logs. Not for GDPR (digital-regulation-check). Args - [path] [--diff [base]] [--frameworks LIST] [--evidence --since DATE] [--fix] [--out FILE].
+description: Check code for SOX ITGCs, PII, PCI DSS - audit trails, money, access, masking. Use for payments, ledgers. Not for GDPR (digital-regulation-check). Args - [path] [--diff [base]] [--fix]
 license: Apache-2.0
 ---
 

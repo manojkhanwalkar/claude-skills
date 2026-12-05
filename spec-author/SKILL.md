@@ -1,6 +1,6 @@
 ---
 name: spec-author
-description: Write a spec you can build and test from - numbered FR/NFR with testable acceptance criteria and confirmed or proposed status, traced tasks, lint for leftovers and contradictions; --check tests code against it. Args - [spec] [--new T] [--lint] [--tasks] [--check [path]] [--fix] [--report-only].
+description: Write a testable spec - numbered FR/NFR with acceptance criteria, traced tasks, lint for contradictions; --check tests code against it. Args - [spec] [--new T] [--lint] [--tasks] [--check]
 license: Apache-2.0
 ---
 

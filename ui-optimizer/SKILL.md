@@ -1,6 +1,6 @@
 ---
 name: ui-optimizer
-description: Speed up a web UI - flag heavy images, defer blocking code, load above the fold first and lazy-load the rest; create and run Lighthouse tests and CI budgets and fix what they find. Use for "Lighthouse". Args - [path] [--url URL] [--diff [base]] [--report-only] [--fix] [--ci] [--out FILE].
+description: Speed up a web UI - heavy images, blocking code, lazy loading; create and run Lighthouse tests and CI budgets. Use for "Lighthouse". Args - [path] [--url URL] [--diff [base]] [--fix] [--ci]
 license: Apache-2.0
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: mcp-builder
-description: Build an MCP server, client or both - tools, stdio or HTTP, an end-to-end test, a README; Java with Spring AI by default. Use for "make an MCP for X". Not for audits (owasp-llm-top10). Args - [what to wrap] [--lang java|python|typescript] [--plain-sdk] [--http] [--server-only|--client-only].
+description: Build an MCP server, client or both - tools, stdio or HTTP, e2e test, README; Java Spring AI by default. Not for audits (owasp-llm-top10). Args - [what to wrap] [--lang L] [--http]
 license: Apache-2.0
 ---
 

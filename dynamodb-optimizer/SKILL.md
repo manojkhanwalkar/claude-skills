@@ -1,6 +1,6 @@
 ---
 name: dynamodb-optimizer
-description: Review and fix DynamoDB use - scans that should be queries, unused indexes, hot partitions, dropped batch items, TTL mistakes, capacity cost. Use for "dynamodb review", "GSI". Not for other databases (perf-review). Args - [path] [--report-only] [--fix] [--focus LIST] [--out FILE].
+description: Review and fix DynamoDB use - scans, unused indexes, hot partitions, dropped batch items, TTL, cost. Not for other databases (perf-review). Args - [path] [--report-only] [--fix] [--focus]
 license: Apache-2.0
 ---
 

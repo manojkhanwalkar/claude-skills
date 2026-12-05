@@ -1,6 +1,6 @@
 ---
 name: owasp-llm-top10
-description: Audit LLM and agent code against the OWASP LLM and Agentic Top 10 (2026) plus MCP checks, with --fix. Use for prompts, model calls, RAG, agent memory, tools, MCP. Not for classic web risks (owasp-top10). Args - [path] [--diff [base]] [--fix] [--out FILE].
+description: Audit LLM and agent code against OWASP LLM and Agentic Top 10 plus MCP checks. Use for prompts, RAG, tools. Not for web risks (owasp-top10). Args - [path] [--diff [base]] [--fix]
 license: Apache-2.0
 ---
 

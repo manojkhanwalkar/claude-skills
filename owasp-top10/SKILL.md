@@ -1,6 +1,6 @@
 ---
 name: owasp-top10
-description: Audit a whole codebase against the OWASP Top 10 (2025) with file:line evidence; --fix applies and verifies fixes. Use for a security audit. Not for a diff (security-review), LLM code (owasp-llm-top10) or git history (secret-history-scan). Args - [path] [--fix] [--out FILE].
+description: Audit a whole codebase against OWASP Top 10 (2025) with evidence; --fix applies fixes. Not for a diff (security-review), LLM code (owasp-llm-top10) or history. Args - [path] [--fix]
 license: Apache-2.0
 ---
 

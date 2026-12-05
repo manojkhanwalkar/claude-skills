@@ -1,6 +1,6 @@
 ---
 name: documenter
-description: Add and refresh in-source doc comments (Javadoc, KDoc, docstrings, TSDoc, Go) on classes, long methods and public APIs, comment lines only. Use for "add javadoc". Not for docs/ pages (document). Args - [path] [--diff [base]] [--report-only] [--fix] [--check] [--min-lines N].
+description: Add and refresh in-source doc comments (Javadoc, docstrings, TSDoc) on classes and public APIs. Use for "add javadoc". Not for docs pages (document). Args - [path] [--diff [base]] [--fix]
 license: Apache-2.0
 ---
 

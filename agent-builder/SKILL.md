@@ -1,6 +1,6 @@
 ---
 name: agent-builder
-description: Build an A2A agent in Java - agent card, A2A server and client, LangGraph4j state graph, guarded LLM with deterministic fallback, contract tests on the real SDK clients. Not for MCP (mcp-builder). Args - [what the agent does] [--server-only|--client-only] [--no-graph] [--plain].
+description: Build an A2A agent in Java - agent card, server, client, LangGraph4j graph, guarded LLM, contract tests. Not for MCP (mcp-builder). Args - [what it does] [--server-only|--client-only]
 license: Apache-2.0
 ---
 

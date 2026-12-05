@@ -1,6 +1,6 @@
 ---
 name: resolve-conflicts
-description: Resolve a PR's merge conflicts keeping both sides' intent - merge the base (no rebase or force-push), keep both change-log rows, regenerate lockfiles, test, push. Use when a PR is DIRTY. Not for red checks (fix-ci). Args - [PR] [--report-only].
+description: Resolve a PR's merge conflicts keeping both sides' intent - merge the base (no rebase or force-push), regenerate lockfiles, test, push. Not for red checks (fix-ci). Args - [PR] [--report-only]
 license: Apache-2.0
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: document
-description: Write newcomer docs - one page per source file plus a project summary in the README; re-runs update only changed pages. Use to document a codebase or write a README. Not for doc comments (documenter). Args - [path] [--inline] [--out DIR] [--full].
+description: Write newcomer docs - a page per source file plus a README summary; re-runs update changed pages. Not for doc comments (documenter). Args - [path] [--inline] [--out DIR] [--full]
 license: Apache-2.0
 ---
 

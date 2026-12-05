@@ -1,6 +1,6 @@
 ---
 name: pr-walkthrough
-description: Write a PR walkthrough for reviewers - changes by area, breaking changes, a Mermaid diagram for changed call flows, risk, linked-issue criteria - as one comment updated in place. Not a code review (pr-review). Args - [PR] [--no-post] [--no-diagram].
+description: Write a PR walkthrough - changes by area, breaking changes, Mermaid diagram of changed flows, risk - as one comment. Not a code review (pr-review). Args - [PR] [--no-post] [--no-diagram]
 license: Apache-2.0
 ---
 
