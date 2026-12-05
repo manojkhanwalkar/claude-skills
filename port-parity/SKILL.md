@@ -40,7 +40,7 @@ This skill changes only the target. It never edits, commits to or pushes the sou
 
 ## Phase 1 – Load the pair
 
-1. **Memory.** Read both projects' memory (`~/.claude/projects/<slug>/memory/`, where the slug is the project's absolute path with every character other than `A–Z`, `a–z` and `0–9` replaced by `-`): `MEMORY.md` and the files it points to. From the parity link (§Parity memory) note:
+1. **Memory.** Read both projects' memory (the project memory of each, found as `${CLAUDE_SKILL_DIR}/../CONVENTIONS.md` says): `MEMORY.md` and the files it points to. From the parity link (§Parity memory) note:
    - the source and target repos, paths and default branches, and the parity baseline;
    - the parity backlog: changes recorded as needing a port;
    - intentional differences the user has accepted (often listed in the design doc as "intentional additions" or "quirks to keep");

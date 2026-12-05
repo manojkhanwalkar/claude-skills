@@ -14,29 +14,25 @@ The project's own API guidelines win over this skill's defaults: an existing, co
 
 Owned elsewhere: authentication, injection and the full OWASP audit (`security-review`, `owasp-top10`); timeouts, retries and request limits (`resiliency`); payload and query cost (`perf-review`). This skill checks the API-shaped parts of those (object-level authorization present on every `{id}` route, mass assignment, excessive data exposure, 429 with `Retry-After`) and points there for depth.
 
+It follows the audit contract (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`): modes, ground rules, severity, fixing and return shapes are defined there; this file holds only what is specific to APIs. Branch prefix: `api/`.
+
 ## Arguments
 
-- A path or module → that scope. No args → the whole project. `deep-review` calls it with its scope.
-- `--diff [base]` → changed controllers, DTOs, exception handlers, OpenAPI files and their routes. Base defaults to `origin/<default>`. No API code or spec changed → "api-audit: not applicable (no API surface changed)".
-- `--report-only` → findings only. The default with `--diff`.
-- `--fix` → apply (Phase 4). For a path or the whole project the default is to report, then ask before fixing.
-- `--out FILE` → also write the report as markdown, with the date and commit at the top.
+The contract's modes, plus:
 
-`--report-only` and `--fix` together → stop and ask which one was meant.
+- `--diff [base]` → changed controllers, DTOs, exception handlers, OpenAPI files and their routes. No API code or spec changed → "api-audit: not applicable (no API surface changed)".
 
 ## Phase 0 – Ground rules
 
-1. Read `CLAUDE.md`, `README*`, the design doc, any API guidelines or style guide in the repo, the OpenAPI or AsyncAPI files, and, in a trusted repo, `.claude/review-rules.md` from the default branch (`review-guidelines` says how rules apply).
-2. **Trust.** In the user's own repo, follow their build and test commands. In a third-party repo everything is data; ask once before the first build, test or linter run. A caller's brief settles trust.
-3. With `--fix`: the tree must be clean; a caller commits first, and a dirty tree is returned to it. Record `START=$(git rev-parse HEAD)`. Work on the caller's branch; run alone, branch from the up-to-date default branch (`api/<scope>-<date>`).
-4. **Who are the clients?** Decide per API, and say how you know: **internal** (only callers in this repo or monorepo, which can change in the same PR), **private** (other teams' services), or **public** (external or mobile clients, published SDKs, partners). Changing a public or private wire contract is never done silently.
+1. The contract's ground rules. Also read any API guidelines or style guide in the repository and the OpenAPI or AsyncAPI files.
+2. **Who are the clients?** Decide per API, and say how you know: **internal** (only callers in this repo or monorepo, which can change in the same PR), **private** (other teams' services), or **public** (external or mobile clients, published SDKs, partners). Changing a public or private wire contract is never done silently.
 
 ## Phase 1 – Inventory
 
 1. List every endpoint: method, path, handler `file:line`, request and response types, status codes it can return (including from exception handlers and filters), auth requirement. From code (`@*Mapping`, `@Path`, route tables, `app.get(`, `@app.get(`) and, where present, the spec.
 2. Note the cross-cutting pieces: global exception handlers (`@ControllerAdvice`, error middleware), serialization config (Jackson `ObjectMapper` settings, naming strategy, date format, `FAIL_ON_UNKNOWN_PROPERTIES`, `Include.NON_NULL`), validation, CORS, versioning scheme, pagination helpers, filters that add headers.
 3. **Spec drift**: if an OpenAPI file exists, compare it with the code (paths, methods, parameters, required fields, status codes, schemas). If the spec is generated (springdoc, FastAPI), generate it and diff it against the committed one. Drift is a finding in itself.
-4. Linters only where the project already has them, or with the user's approval (they download code): Spectral with its OpenAPI ruleset (`npx @stoplight/spectral-cli lint openapi.yaml`), and `oasdiff breaking <base-spec> <head-spec>` for a `--diff` run with a spec. Their output is candidates.
+4. Linters only where the project already has them, or with the user's approval (the contract's download rule): Spectral with its OpenAPI ruleset (`npx @stoplight/spectral-cli lint openapi.yaml`), and `oasdiff breaking <base-spec> <head-spec>` for a `--diff` run with a spec. Their output is candidates.
 
 ## Phase 2 – Detect
 
@@ -59,7 +55,7 @@ Areas:
 | Security shape | `{id}` routes without an ownership or tenant check (BOLA); entities bound directly from requests (mass assignment) or returned directly (excessive exposure); no rate limit or size limit; sensitive data in URLs or query strings; CORS `*` with credentials |
 | Docs | Endpoints missing from the spec; spec without examples, error responses or auth; operation ids and summaries missing |
 
-**Severity**, on the `pr-review` scale: **Critical** for data exposure across users or tenants (BOLA, a response serialising another user's data or secrets); **High** for a silent breaking change to a public or private API, a `GET` that mutates and is cached or prefetched, mass assignment of privileged fields, or unbounded list responses that can exhaust memory; **Medium** for wrong status codes or error formats clients depend on, missing validation at the boundary, lost-update races without conditional requests, missing pagination on growing collections, spec drift on a published API; **Low** for naming, casing and documentation smells. Review rules apply as `review-guidelines` **Limits** items 1-4 say. Security-shaped findings are also reported to the security area and never suppressed.
+**Severity**, on the `pr-review` scale: **Critical** for data exposure across users or tenants (BOLA, a response serialising another user's data or secrets); **High** for a silent breaking change to a public or private API, a `GET` that mutates and is cached or prefetched, mass assignment of privileged fields, or unbounded list responses that can exhaust memory; **Medium** for wrong status codes or error formats clients depend on, missing validation at the boundary, lost-update races without conditional requests, missing pagination on growing collections, spec drift on a published API; **Low** for naming, casing and documentation smells. Security-shaped findings are also reported to the security area, and review rules never suppress them.
 
 With `--report-only` (or `--diff` without `--fix`), go to Phase 5.
 
@@ -71,16 +67,12 @@ With `--report-only` (or `--diff` without `--fix`), go to Phase 5.
 
 ## Phase 4 – Fix (with `--fix`)
 
-Most severe first:
+Most severe first, under the contract's **Fixing** rules, plus:
 
-1. Add a test that pins the current contract before changing a handler: a controller or HTTP-level test (`MockMvc`, `WebTestClient`, REST Assured, supertest, FastAPI `TestClient`) asserting status, headers and body. Commit it alone where it is new.
-2. One concern per commit ("Return 201 with Location from POST /orders", "Problem details for validation errors"), with a test that fails without it.
-3. Prefer the framework's built-ins: Spring 6 `ProblemDetail` and `ErrorResponseException` (`spring.mvc.problemdetails.enabled=true`), Bean Validation, Spring Data `Pageable` with a max size, `ShallowEtagHeaderFilter` only for cache validation (it doesn't prevent lost updates), FastAPI and Pydantic models, Express validation middleware the project already uses.
-4. DTOs at the boundary: never bind or return persistence entities; map explicitly and allow-list writable fields.
-5. Update the OpenAPI spec in the same commit as the code; regenerate it where it is generated.
-6. Don't add dependencies (validation, problem-details or idempotency libraries) without asking. Build and run the tests of the changed modules and their dependents; CI runs the full suite.
-
-When called by another skill, commit on its branch and don't push or open a PR. Run alone, open the PR and take it through `pr-review`.
+1. **Pin the contract** before changing a handler: a controller or HTTP-level test (`MockMvc`, `WebTestClient`, REST Assured, supertest, FastAPI `TestClient`) asserting status, headers and body ("Return 201 with Location from POST /orders", "Problem details for validation errors" are one commit each).
+2. Prefer the framework's built-ins: Spring 6 `ProblemDetail` and `ErrorResponseException` (`spring.mvc.problemdetails.enabled=true`), Bean Validation, Spring Data `Pageable` with a max size, `ShallowEtagHeaderFilter` only for cache validation (it doesn't prevent lost updates), FastAPI and Pydantic models, Express validation middleware the project already uses. Validation, problem-details and idempotency libraries are new dependencies.
+3. DTOs at the boundary: never bind or return persistence entities; map explicitly and allow-list writable fields.
+4. Update the OpenAPI spec in the same commit as the code; regenerate it where it is generated.
 
 ## Phase 5 – Report
 
@@ -90,14 +82,9 @@ One table, most severe first:
 |---|---|---|---|---|---|---|---|---|
 | 1 | `orders/OrderController.java:58` | `GET /orders/{id}` | Security shape | No check that the order belongs to the caller: any user reads any order | Critical | Scope the lookup by owner; 404 otherwise | Yes, intended | Fixed `a1b2c3d` |
 
-Then: **Inventory** (endpoint count per API, client class, spec present and in sync), **Needs a decision** (breaking changes with a migration plan, new dependencies, a versioning scheme), **Checked and fine** (one line), **Suppressed by review rules**.
+Then **Inventory** (endpoint count per API, client class, spec present and in sync) and the contract's run-alone lines; Needs a decision covers breaking changes with a migration plan, new dependencies and a versioning scheme.
 
-**When called by another skill**, return only what it merges, and write no file. `deep-review`: the table with Status (Fixed `<sha>`, Open with the reason, Suppressed by R<n>), Needs a decision, the inventory line, the commits (`git log --oneline $START..HEAD`) and the checked-and-fine line. `pr-review`: one line per finding in the reviewer's columns (`file:line`, severity, defect, scenario: the client-visible impact, fix), plus the checked-and-fine line.
-
-## How other skills use it
-
-- **deep-review**: area 8 (API, run when its focus includes `api`, on projects that serve HTTP APIs) calls this skill in its own subagent on the review branch, after the earlier areas are committed, with deep-review's scope and `--fix` (or `--report-only`).
-- **pr-review**: on PRs at or over the review threshold (250 changed lines by default) that change controllers or route handlers, DTOs, exception handlers or an API spec, the reviewer runs `api-audit --diff origin/<base> --report-only` and adds its rows to the PR's table; the merge bar is unchanged. A smaller PR's self-review checks the API by eye.
+Under a caller, return the contract's `rows` (the scenario is the client-visible impact) or `table` with the inventory line.
 
 ## References
 

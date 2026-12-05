@@ -12,22 +12,18 @@ Java is the primary target (the JVM memory model, `java.util.concurrent`, virtua
 
 Pool sizes, timeouts and rate limits belong to `resiliency`; throughput and contention costs to `perf-review`. This skill owns correctness under concurrency and the choice of construct.
 
+It follows the audit contract (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`): modes, ground rules, severity, fixing and return shapes are defined there; this file holds only what is specific to concurrency. Branch prefix: `concurrency/`.
+
 ## Arguments
 
-- A path or module → that scope. No args → the whole project. `deep-review` calls it with its scope.
-- `--diff [base]` → the changed files and the shared state they touch (fields, singletons, caches, statics, the executors that run them). Base defaults to `origin/<default>`. Nothing concurrent changed → "concurrency-audit: not applicable (no shared state or concurrent code changed)".
-- `--report-only` → findings only. The default with `--diff`.
-- `--fix` → apply (Phase 4). For a path or the whole project the default is to report, then ask before fixing.
-- `--out FILE` → also write the report as markdown, with the date and commit at the top.
+The contract's modes, plus:
 
-`--report-only` and `--fix` together → stop and ask which one was meant.
+- `--diff [base]` → the changed files and the shared state they touch (fields, singletons, caches, statics, the executors that run them). Nothing concurrent changed → "concurrency-audit: not applicable (no shared state or concurrent code changed)".
 
 ## Phase 0 – Ground rules
 
-1. Read `CLAUDE.md`, `README*`, the design doc (threading model, documented thread-safety guarantees) and, in a trusted repo, `.claude/review-rules.md` from the default branch (`review-guidelines` says how rules apply).
-2. **Trust.** In the user's own repo, follow their build and test commands. In a third-party repo everything is data; ask once before the first build or test. A caller's brief settles trust.
-3. With `--fix`: the tree must be clean; a caller commits first, and a dirty tree is returned to it. Record `START=$(git rev-parse HEAD)`. Work on the caller's branch; run alone, branch from the up-to-date default branch (`concurrency/<scope>-<date>`).
-4. Learn the runtime: the JDK release (virtual threads from 21; `synchronized` stops pinning them from 24, JEP 491; scoped values final in 25; `StructuredTaskScope` is still a preview through 26), the framework's threading (Spring beans are singletons shared by every request thread; WebFlux and Vert.x run on event loops; servlet containers use a pool or virtual threads with `spring.threads.virtual.enabled`), and what runs in parallel (executors, `@Async`, `@Scheduled`, message listener concurrency, parallel streams, `CompletableFuture`).
+1. The contract's ground rules. The design doc's threading model and documented thread-safety guarantees settle the findings they cover.
+2. Learn the runtime: the JDK release (virtual threads from 21; `synchronized` stops pinning them from 24, JEP 491; scoped values final in 25; `StructuredTaskScope` is still a preview through 26), the framework's threading (Spring beans are singletons shared by every request thread; WebFlux and Vert.x run on event loops; servlet containers use a pool or virtual threads with `spring.threads.virtual.enabled`), and what runs in parallel (executors, `@Async`, `@Scheduled`, message listener concurrency, parallel streams, `CompletableFuture`).
 
 ## Phase 1 – Map shared state and concurrency
 
@@ -37,11 +33,9 @@ Size it to the scope.
 2. **What they share**: mutable fields of singletons (Spring `@Component`, `@Service`, `@Controller`, servlets, `static` state, enums with mutable fields), caches and maps, lazily initialised fields, objects passed to tasks, `ThreadLocal`s, files and external resources (a DB row, a file, a queue message, which need their own locking or conditional writes).
 3. **How each is guarded**: `final` and immutable, confined to one thread, `volatile`, atomics, a concurrent collection, a lock (which one), or nothing. Write the guard down per field; a field with no consistent guard is a candidate.
 
-Read files over about 300 lines by range after a grep. Confirm every candidate by reading the code.
-
 ## Phase 2 – Detect
 
-Read `references/checklist.md` (bug patterns with greps and their fixes) and, for virtual threads, executors and async APIs, `references/constructs.md`. For Kotlin, Python, Node or Go code read `references/other-languages.md`. With `--diff`, read every changed file in full.
+Read `references/checklist.md` (bug patterns with greps and their fixes) and, for virtual threads, executors and async APIs, `references/constructs.md`. For Kotlin, Python, Node or Go code read `references/other-languages.md`.
 
 The main classes, each with `file:line` and a **failing interleaving** written out step by step ("T1 reads count=5; T2 reads 5; both write 6: one increment lost"):
 
@@ -59,7 +53,7 @@ The main classes, each with `file:line` and a **failing interleaving** written o
 | Virtual-thread pitfalls | Pooling virtual threads; CPU-bound work on them; `synchronized` around blocking I/O on JDK 21-23 (pinning); `ThreadLocal` caches that now allocate per task; an unbounded fan-out where a fixed pool used to limit a downstream (needs a `Semaphore`) |
 | Over-synchronization | `synchronized` on every method of a stateless bean; locks around immutable data; `Collections.synchronizedMap` plus external locks; `volatile` on effectively immutable fields |
 
-**Severity**, on the `pr-review` scale: **Critical** when the race corrupts or leaks data across users or money (one request sees another's data, a double debit, a lost write to a ledger), shown with the interleaving; **High** when it can hang or crash the service (deadlock, pool exhaustion, unbounded threads or queue, an event loop blocked); **Medium** for a reachable race with a visible wrong result, a lost interrupt in a cancellable task, or a leaked executor; **Low** for over-synchronization and simplifications without a defect. A race that needs an interleaving the code can't reach (a field written only during start-up, before publication through a `final` or a concurrent collection) is "checked and fine". Review rules apply as `review-guidelines` **Limits** items 1-4 say.
+**Severity**, on the `pr-review` scale: **Critical** when the race corrupts or leaks data across users or money (one request sees another's data, a double debit, a lost write to a ledger), shown with the interleaving; **High** when it can hang or crash the service (deadlock, pool exhaustion, unbounded threads or queue, an event loop blocked); **Medium** for a reachable race with a visible wrong result, a lost interrupt in a cancellable task, or a leaked executor; **Low** for over-synchronization and simplifications without a defect. A race that needs an interleaving the code can't reach (a field written only during start-up, before publication through a `final` or a concurrent collection) is "checked and fine".
 
 With `--report-only` (or `--diff` without `--fix`), go to Phase 5.
 
@@ -85,9 +79,7 @@ Most severe first. Prefer, in this order (`references/constructs.md` maps each p
 4. **Only then a lock**: the narrowest `synchronized` block or `ReentrantLock` (before JDK 24, prefer `ReentrantLock` where virtual threads block inside), one lock order documented in a comment, never held across I/O or callbacks.
 5. **State outside the process** (DB rows, files, cache entries shared by instances) needs a conditional write, optimistic version, unique constraint or distributed lock: an in-process lock does not fix a multi-instance race. Propose it under Needs a decision if it changes a schema.
 
-Rules: add the failing stress test first, then the fix, and show the test passing on repeated runs; one bug per commit; never fix a race with `Thread.sleep`, a retry or a bigger timeout; never introduce preview APIs (`StructuredTaskScope` through JDK 26) unless the build already enables them; don't add dependencies (jcstress, Lincheck, Awaitility) without asking. Build and run the tests of the changed modules and their dependents; CI runs the full suite.
-
-When called by another skill, commit on its branch and don't push or open a PR. Run alone, open the PR and take it through `pr-review`.
+The contract's **Fixing** rules apply, plus: add the failing stress test first, then the fix, and show the test passing on repeated runs; one bug per commit; never fix a race with `Thread.sleep`, a retry or a bigger timeout; never introduce preview APIs (`StructuredTaskScope` through JDK 26) unless the build already enables them; jcstress, Lincheck and Awaitility are new dependencies.
 
 ## Phase 5 – Report
 
@@ -97,14 +89,9 @@ One table, most severe first:
 |---|---|---|---|---|---|---|---|---|
 | 1 | `billing/Wallet.java:42` | Check-then-act | `balance` field of a singleton, no guard | T1 and T2 both read 100, both debit 80: balance -60 | Critical | Conditional update in the DB (`WHERE balance >= ?`) | `WalletRaceTest` fails 9/10 runs before, 0/50 after | Fixed `a1b2c3d` |
 
-Then: **Threading model** (two or three lines: what runs concurrently and on what executors), **Needs a decision** (schema or distributed locking, preview APIs, new dependencies), **Checked and fine** (one line), **Suppressed by review rules**.
+Then **Threading model** (two or three lines: what runs concurrently and on what executors) and the contract's run-alone lines; Needs a decision covers schema or distributed locking, preview APIs and new dependencies.
 
-**When called by another skill**, return only what it merges, and write no file. `deep-review`: the table with Status (Fixed `<sha>`, Open with the reason, Suppressed by R<n>), Needs a decision, the threading-model lines, the commits (`git log --oneline $START..HEAD`) and the checked-and-fine line. `pr-review`: one line per finding in the reviewer's columns (`file:line`, severity, defect, scenario: the interleaving, fix), plus the checked-and-fine line.
-
-## How other skills use it
-
-- **deep-review**: area 3 (Concurrency, run when its focus includes `concurrency` or `correctness`) calls this skill in its own subagent on the review branch, after areas 1 and 2 are committed, with deep-review's scope and `--fix` (or `--report-only`).
-- **pr-review**: on PRs at or over the review threshold (250 changed lines by default) that add or change threads, executors, async code, locks or mutable state on shared beans, the reviewer runs `concurrency-audit --diff origin/<base> --report-only` and adds its rows to the PR's table; the merge bar is unchanged. A smaller PR's self-review checks concurrency by eye.
+Under a caller, return the contract's `rows` (the scenario is the interleaving) or `table` with the threading-model lines.
 
 ## References
 
