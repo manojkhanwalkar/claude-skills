@@ -76,6 +76,16 @@ What this covers, in 3–6 lines. **Non-goals:** what it deliberately doesn't.
 - An **open question** (`Q-n`) is never left inline. It names who answers it and which items wait on it. An item blocked by a question can't be Confirmed.
 - A **decision** (`D-n`) records why. A requirement states what is true now and cites the decision; when a later decision changes it, the requirement is rewritten, the old decision stays in the log, and nothing in the requirements narrates the change.
 
+## Existing specs
+
+A spec that already works keeps its own scheme. Lint it against itself:
+- domain id families and sub-ids (`REG-1`, `UI-5a`), named sub-rules (`G1`) and its own traceability pattern;
+- a document-level status plus resolved and open questions, with new rules marked inline *(proposed)* and added as open questions in its own question list;
+- a verification per id (test, inspection, document) in a traceability matrix;
+- a stated execution order where ids aren't numeric.
+
+Moving text to restore order is fine; renumbering cited ids is not.
+
 ## Ids
 
 - Prefixes: `FR-`, `NFR-`, `BR-`, `Q-`, `D-`, `T-`.
