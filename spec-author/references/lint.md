@@ -31,7 +31,7 @@ Each check: what it finds, how to detect it, and the fix. Read the whole spec on
 
 ## Status
 
-- **Detect** (on a spec that uses item statuses; a document-level status with a resolved-questions table is valid, SKILL.md Phase 1): items with no status; Confirmed with no source; Proposed items that code, tasks or other Confirmed items depend on; a header saying Approved while Must items are Proposed or blocked.
+- **Detect:** items with no status (waived on a spec whose document-level status and resolved-questions table cover them, SKILL.md Phase 1; the other checks here still run on it); Confirmed with no source; Proposed items that code, tasks or other Confirmed items depend on; a header saying Approved (or Final, which counts as Approved) while Must items are Proposed or blocked by a question with no default.
 - **Fix:** mark unstatused items Proposed; ask for sources; fix the header.
 
 ## Missing rules
@@ -59,7 +59,7 @@ Each concept a requirement relies on must be defined once. Walk every requiremen
 
 - **Detect:** requirements that narrate ("we decided", "originally", "after discussion", "changed from … to …", "agreed"); sections organised by meeting or date rather than by feature; decisions with no requirement stating their effect.
 - **Fix:** for each decision, one `D-n` row, and the requirement it affects rewritten as current behaviour citing it. A document that is wholly a decision record becomes the Decisions section of a new spec written in Phase 2.
-- **History in a build spec:** change history that takes a large share of a spec an implementer reads in full (roughly 15% or more) moves to its own change-log file, with a pointer in the header. Before moving it, check that names the history says were removed or renamed no longer appear in the body.
+- **History in a build spec:** change history that takes a large share of a spec an implementer reads in full (roughly 15% or more) moves to its own change-log file, with a pointer in the header: in a repository, in the PR; in a Claude Doc, proposed as a suggestion (a History tab or doc), never removed directly; for a file outside a repository, in the improved copy. Before moving it, check that names the history says were removed or renamed no longer appear in the body.
 
 ## Contracts and deliverables
 
@@ -78,5 +78,5 @@ Each concept a requirement relies on must be defined once. Walk every requiremen
 
 ## Completeness
 
-- **Detect:** missing scope or non-goals; no error behaviour; no NFRs for latency, availability, security, privacy, data retention, observability where they apply; personal, payment or financial data, consent, tracking, AI decisions or EU users mentioned without the requirements those bring.
+- **Detect:** missing scope or non-goals; no error behaviour; a user-facing UI with no accessibility requirement (WCAG 2.2 AA, verified with `ada-compatibility` and axe checks); no NFRs for latency, availability, security, privacy, data retention, observability where they apply; personal, payment or financial data, consent, tracking, AI decisions or EU users mentioned without the requirements those bring.
 - **Fix:** `Q-n` per gap. For regulated areas, point to `compliance-check` or `digital-regulation-check` rather than drafting legal requirements.

@@ -18,7 +18,7 @@ SPEC = """# Spec
 - **UI-5a: Sub-item.**
 - **UI-5b: Sub-item.**
 - **BR-2: Rule.**
-- **G1, query anchoring.** Applies everywhere.
+- **G1, retry rule.** Applies everywhere.
 - Plain text naming FR-1 and Q9.
 
 ## Appendix A: Changes
@@ -66,6 +66,40 @@ class AuditTest(unittest.TestCase):
         text = "- **FR-1: a**\n## Old notes\n- **FR-2: b**\n"
         self.assertEqual(spec_ids.audit(text, history=("Old",)).order["FR"], ["1"])
 
+    def test_history_section_ends_at_the_next_heading_of_its_level(self):
+        text = "# Spec\n## Change log\n- **FR-9: old**\n## Requirements\n- **FR-1: a**\n- **FR-2: b**\n"
+        report = spec_ids.audit(text)
+        self.assertEqual(report.order["FR"], ["1", "2"])
+        self.assertEqual(report.problems(), 0)
+
+    def test_an_appendix_that_is_not_history_is_audited(self):
+        text = "- **FR-1: a**\n## Appendix A: Schemas\n- **FR-2: schema rule**\n"
+        self.assertEqual(spec_ids.audit(text).order["FR"], ["1", "2"])
+
+    def test_definitions_in_tables_headings_and_ordered_lists(self):
+        text = ("| Id | Text |\n|---|---|\n| NFR-1 | fast |\n| **NFR-2** | small |\n"
+                "### FR-5: Heading rule\n1. **FR-6** Numbered item\n+ **FR-7** Plus item\n")
+        report = spec_ids.audit(text)
+        self.assertEqual(report.order["NFR"], ["1", "2"])
+        self.assertEqual(report.order["FR"], ["5", "6", "7"])
+
+    def test_dotted_sub_ids_are_distinct(self):
+        report = spec_ids.audit("- **FR-5.1: a**\n- **FR-5.2: b** uses FR-5.1\n")
+        self.assertEqual(report.duplicates, [])
+        self.assertEqual(report.order["FR"], ["5.1", "5.2"])
+        self.assertEqual(report.undefined, [])
+
+    def test_fenced_code_is_skipped(self):
+        text = "- **FR-1: a**\n```bash\n# Appendix: change history\necho FR-42\n```\n- **FR-2: b**\n"
+        report = spec_ids.audit(text)
+        self.assertEqual(report.order["FR"], ["1", "2"])
+        self.assertEqual(report.undefined, [])
+
+    def test_ties_move_the_id_that_jumped_ahead(self):
+        self.assertEqual(spec_ids.audit("- **FR-1: a**\n- **FR-2: b**\n- **FR-4: c**\n- **FR-3: d**\n").out_of_order,
+                         ["FR-4"])
+        self.assertEqual(spec_ids.audit("- **FR-1: a**\n- **FR-3: b**\n- **FR-2: c**\n").out_of_order, ["FR-3"])
+
     def test_problem_count(self):
         # FR-3 out of order, FR-4 duplicate, FR-9 undefined; no gaps (FR 1-4 present).
         self.assertEqual(self.report.problems(), 3)
@@ -110,6 +144,21 @@ class RenderAndCliTest(unittest.TestCase):
         code, _, err = self.run_cli("/nonexistent/spec.md")
         self.assertEqual(code, 2)
         self.assertIn("cannot read", err)
+
+    def test_cli_not_utf8(self):
+        f = tempfile.NamedTemporaryFile("wb", suffix=".md", delete=False)
+        f.write("- **FR-1: caf\u00e9**\n".encode("latin-1"))
+        f.close()
+        self.addCleanup(Path(f.name).unlink)
+        code, _, err = self.run_cli(f.name)
+        self.assertEqual(code, 2)
+        self.assertIn("not UTF-8", err)
+
+    def test_cli_history_flag_is_repeatable_and_keeps_the_spec_argument(self):
+        spec = self.write("- **FR-1: a**\n## Old\n- **FR-9: x**\n## Older\n- **FR-8: y**\n")
+        code, out, _ = self.run_cli("--history", "Old", "--history", "Older", spec)
+        self.assertEqual(code, 0)
+        self.assertIn("FR: 1\n", out)
 
     def test_cli_bad_pattern(self):
         code, _, err = self.run_cli(self.write(SPEC), "--pattern", "(")
