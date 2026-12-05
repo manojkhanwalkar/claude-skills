@@ -163,7 +163,7 @@ flowchart TD
         perf["perf-review<br/><small>250+ lines on hot paths</small>"]
         conc["concurrency-audit<br/><small>250+ lines, concurrent code</small>"]
         api["api-audit<br/><small>250+ lines, API surface</small>"]
-        sec["security-review<br/><small>+ owasp-llm-top10, compliance-check,<br/>digital-regulation-check, ada-compatibility<br/>when the diff touches them</small>"]
+        sec["security-review<br/><small>+ owasp-llm-top10, compliance-check,<br/>digital-regulation-check, crypto-review,<br/>ada-compatibility when the diff touches them</small>"]
     end
     review --> walk & docr & dp & perf & conc & api & sec
 

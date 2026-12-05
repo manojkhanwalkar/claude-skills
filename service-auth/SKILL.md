@@ -1,6 +1,6 @@
 ---
 name: service-auth
-description: Add auth for users, services and agents - OIDC, service tokens or mTLS, JWT checks, scoped A2A/MCP tokens, negative tests. Not for audits (owasp-top10). Args - [path] [--users|--services|--agents]
+description: Add auth for users, services and agents - OIDC, service tokens or mTLS, JWT checks, scoped A2A/MCP tokens, negative tests. Not for audits (owasp-top10) or crypto (crypto-review). Args - [path]
 license: Apache-2.0
 ---
 

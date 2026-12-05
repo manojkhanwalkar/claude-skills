@@ -35,14 +35,19 @@ Read `tools/routing-prompts.yaml` if it exists and reuse it; add prompts only fo
 
 ## Phase 3 – Run them
 
-Routing is the model's choice from the skill listing, so each prompt runs in a fresh, non-interactive Claude Code session with the skills installed, and only the **first skill it invokes** is recorded, with no work done after it:
+Routing is the model's choice from the skill listing, so each prompt runs in a fresh, non-interactive, locked-down Claude Code session, and only its **first tool call of any kind** is recorded (a Skill call names the pick; any other first call, or none, counts as no skill). Each session:
+
+- loads the **working tree's** descriptions, not an older install: the clone itself when it is the user's skills folder, otherwise `--plugin-dir <clone>`; check the session's listing shows the edited text, and record which source was used;
+- runs from an empty scratch directory with only the Skill tool available, no MCP or connector tools, no saved session, a spend cap, and no prompts for permission;
+- gets the prompt on **stdin from a file**, never inside a shell string, so backticks or `$(...)` in a prompt are never run:
 
 ```bash
-claude -p "<prompt>" --max-turns 1 --output-format stream-json --verbose \
-  --allowedTools Skill --disallowedTools "Bash Edit Write"
+cd "$SCRATCH_EMPTY_DIR" && claude -p --max-turns 1 --output-format stream-json --verbose \
+  --tools Skill --strict-mcp-config --permission-mode dontAsk \
+  --no-session-persistence --max-budget-usd 0.05 < "$PROMPT_FILE"
 ```
 
-Read the first `Skill` tool call (or none) from the stream. Before the first run, state the number of sessions and an estimated token cost and **ask the user**; a full run is a few hundred short sessions. Run sessions one at a time or a few in parallel, never more than the agent-concurrency convention allows. Record the model the sessions ran on: routing can differ between models, so a matrix is valid for that model only.
+Read the first tool call from the stream. The user's global `CLAUDE.md` and memory still load and can bias the pick: say so in the matrix, with the setup used. Before the first run, state the number of sessions and an estimated token cost and **ask the user**; a full run is a few hundred short sessions. Run sessions one at a time or a few in parallel, never more than the agent-concurrency convention allows. Record the model the sessions ran on: routing can differ between models, so a matrix is valid for that model only.
 
 ## Phase 4 – The routing matrix
 
@@ -61,6 +66,6 @@ For each misroute, propose a description edit on the skills involved: a sharper 
 - Change wording only, never what a skill does.
 - Re-run the affected prompts (only those, with the user's same approval) and keep an edit only when it fixes its misroute without breaking another prompt.
 
-Run alone without `--report-only`, ship the edits and the updated prompt set as one PR through `pr-review`, with the README change log row the skills-repo upkeep convention asks for. A CI job may run the stored prompts with `--report-only` on a schedule, with a model key from the repository's secrets and a spend cap; it never runs on `pull_request` from forks.
+Run alone without `--report-only`, ship the edits and the updated prompt set as one PR through `pr-review`, with the README change log row the skills-repo upkeep convention asks for. A CI job may run the stored prompts with `--report-only` on a schedule, with the same locked-down setup, a model key from the repository's secrets and a spend cap; it never runs on `pull_request` from forks. Adding that job is the user's decision (it spends on their key), and the README's privacy section discloses it.
 
 **Not for:** skill format or frontmatter (`tools/validate_skills.py`), Claude Code token spend (`token-efficiency-review`), or changing what a skill does.

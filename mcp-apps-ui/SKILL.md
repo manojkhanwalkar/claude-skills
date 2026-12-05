@@ -34,7 +34,7 @@ Read the current MCP Apps specification and the server SDK's release notes (fetc
 ## Phase 3 – Templates
 
 One self-contained HTML file per tool, committed as a fixed resource:
-- inline CSS and JS only, **no outside requests** (no CDNs, fonts or images by URL), no `eval` or inline event-handler strings, so a strict CSP holds;
+- inline CSS and JS only, **no outside requests** (no CDNs, fonts or images by URL), no `eval` or inline event-handler strings. The template's one fixed script is allowed by its hash (`script-src 'sha256-…'`, recomputed when it changes) or by the host's documented CSP, never by `'unsafe-inline'`; record which;
 - data comes **only from the tool's structured result** (`structuredContent`), delivered by the host; rendered with `textContent` or DOM APIs, never `innerHTML` with result values;
 - accessible: native controls, labels, keyboard use, visible focus, contrast (WCAG 2.2 AA, as `ada-compatibility` checks), and both light and dark themes from the host's theme.
 
@@ -42,7 +42,7 @@ One self-contained HTML file per tool, committed as a fixed resource:
 
 - **Templates are fixed files, never generated or altered from model output** at run time.
 - **Personal data:** the UI shows nothing the text result doesn't, and identifiers (SSNs, account and card numbers) only as the last four digits. The structured result is masked on the server, not in the template.
-- **Actions** a user takes in the UI (unlocking a report, changing a setting) go back through the tool call with the same authorization, validation and confirmation the text path uses; the UI never calls the backend directly and never holds tokens.
+- **Actions** a user takes in the UI (unlocking a report, changing a setting) go back through the tool call with the same authorization, validation and confirmation the text path uses; the UI never calls the backend directly and never holds tokens. A tool that exists only for the UI's actions is declared with `visibility: ["app"]`, so the model cannot call it on its own; tools point to their view with `_meta.ui.resourceUri` (the flat `ui/resourceUri` key is deprecated).
 - Treat everything from the host as untrusted input to the template.
 
 ## Phase 5 – Text fallback
@@ -51,7 +51,7 @@ Every tool still returns a complete, useful text `content` result alongside the 
 
 ## Phase 6 – Tests
 
-- Render each template in a headless browser (Playwright) with sample structured results: correct values shown, no console errors, no network requests, and the CSP blocks an injected script.
+- Render each template in a headless browser (Playwright) under the same CSP (the hash-based policy or the host's): correct values shown, no console errors, no network requests, and an injected inline script or handler is blocked while the template's own hashed script runs. Ask before adding Playwright or axe when the project doesn't already use them, and pin their versions.
 - A result containing HTML or script in a string field renders as text.
 - No unmasked identifier appears in the DOM for a sample result with full values on the server side.
 - axe checks on each template.

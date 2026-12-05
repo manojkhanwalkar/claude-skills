@@ -1,6 +1,6 @@
 ---
 name: observability
-description: Add OpenTelemetry traces across HTTP, A2A and MCP, RED metrics, masked logs, LLM and tool spans, proved by a trace test. Not for speed (perf-review). Args - [path] [--agents] [--report-only] [--fix]
+description: Add OpenTelemetry traces across HTTP, A2A and MCP, RED metrics, masked logs, LLM and tool spans, proved by a trace test. Not for speed (perf-review) or alerts (slo-runbook). Args - [path] [--agents]
 license: Apache-2.0
 ---
 

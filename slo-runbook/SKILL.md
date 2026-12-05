@@ -60,7 +60,7 @@ One page per alert in `docs/runbooks/<alert>.md`: what it means for users, the d
 
 On the `e2e-harness` stack (never a shared or production environment; ask before anything outside the local stack), for each alert:
 
-1. inject the fault: added latency (a proxy such as Toxiproxy), injected errors, or a stopped dependency;
+1. inject the fault: added latency (a proxy such as Toxiproxy), injected errors, or a stopped dependency. Pin any image by digest, and ask before pulling an image or adding a tool the project doesn't already use;
 2. drive traffic until the burn rate crosses the threshold (use shortened windows in the drill's copy of the rules, recorded as such);
 3. confirm the alert fires, routes to the drill receiver, and its runbook's first steps find the injected cause;
 4. remove the fault and confirm the alert resolves.

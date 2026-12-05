@@ -130,7 +130,7 @@ Under 250 lines, the self-review checks design, performance, concurrency and API
 | `agent-builder` | `owasp-llm-top10` (whole agent), `agent-evals`, `resiliency`'s checklist, `mcp-builder` for MCP tools | a recommendation in its report, not a call |
 | `agent-evals` | reads `spec-author`'s FR, NFR and BR ids (no call) | as its behaviour inventory, when the project has a spec |
 | `spec-author --check` | `test-gen` | a recommendation for the missing tests it lists |
-| `threat-model` | `spec-author` for its NFRs; `service-auth`, `resiliency`, `compliance-check`, `owasp-llm-top10`, `observability` as owner skills | NFRs through `spec-author`'s id rules; the owners are a recommendation in its report |
+| `threat-model` | `spec-author` for its NFRs; `service-auth`, `crypto-review` (`--pqc` for harvest-now-decrypt-later threats), `resiliency`, `compliance-check`, `owasp-llm-top10`, `observability` as owner skills | NFRs through `spec-author`'s id rules; the owners are a recommendation in its report |
 | `service-auth` | `security-review` on its diff (plus `owasp-llm-top10 --diff` for A2A or MCP); `spec-author` to add test ids to auth NFRs | caller's branch; fixes their Critical, High and Medium rows before the PR; threat rows marked Mitigated in `threat-model`'s table |
 | `e2e-harness`, `observability` | each other: the local tracing backend in the stack, one trace per journey | when both are present; not a call |
 | `paper-to-prototype` | `spec-author --new`, `agent-builder`'s patterns, `agent-evals` | in the experiments repository, ships through `pr-review` |
@@ -139,4 +139,4 @@ Under 250 lines, the self-review checks design, performance, concurrency and API
 | `slo-runbook` | reads `observability`'s metrics, drills on `e2e-harness`'s stack, updates NFRs through `spec-author` | not a call; the drill runs only on the local stack |
 | `mcp-apps-ui` | `owasp-llm-top10 --diff`, `ada-compatibility --diff` | on its branch before the PR |
 | `skill-routing-check` | `pr-review` for its description edits | skills repository only |
-| `perf-review`, `owasp-top10`, `mcp-builder` | point to `dynamodb-optimizer`, `ui-optimizer`, `owasp-llm-top10`, `secret-history-scan`, `resiliency` | a recommendation in the report, not a call |
+| `perf-review`, `owasp-top10`, `mcp-builder` | point to `dynamodb-optimizer`, `ui-optimizer`, `owasp-llm-top10`, `secret-history-scan`, `resiliency`, `crypto-review --pqc` (owasp-top10's A04) | a recommendation in the report, not a call |
