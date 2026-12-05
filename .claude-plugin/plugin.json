@@ -1,0 +1,32 @@
+{
+  "name": "manoj-quality",
+  "displayName": "Manoj Skills: quality",
+  "description": "Design, performance, concurrency, APIs, modernization, resilience, docs, observability, end-to-end tests and SLOs. The quality part of manoj-skills; install the categories a project needs.",
+  "version": "1.11.0",
+  "author": {
+    "name": "Manoj Khanwalkar",
+    "url": "https://github.com/manojkhanwalkar"
+  },
+  "homepage": "https://github.com/manojkhanwalkar/claude-skills",
+  "repository": "https://github.com/manojkhanwalkar/claude-skills",
+  "license": "Apache-2.0",
+  "documentationUrl": "https://github.com/manojkhanwalkar/claude-skills#readme",
+  "supportUrl": "https://github.com/manojkhanwalkar/claude-skills/issues",
+  "privacyPolicyUrl": "https://github.com/manojkhanwalkar/claude-skills#privacy-and-data-handling",
+  "icon": "./.claude-plugin/icon.png",
+  "skills": [
+    "./design-patterns",
+    "./perf-review",
+    "./concurrency-audit",
+    "./api-audit",
+    "./java-modernizer",
+    "./ui-optimizer",
+    "./dynamodb-optimizer",
+    "./resiliency",
+    "./microservices-refactor",
+    "./document",
+    "./observability",
+    "./e2e-harness",
+    "./slo-runbook"
+  ]
+}
