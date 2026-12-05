@@ -127,6 +127,6 @@ Under 250 lines, the self-review checks design, performance, concurrency and API
 | `pr-triage` | `pr-review`, `resolve-conflicts` | one agent per PR |
 | `post-merge-sync` | `deep-review` | when the cadence is due |
 | `agent-builder` | `owasp-llm-top10` (whole agent), `agent-evals`, `resiliency`'s checklist, `mcp-builder` for MCP tools | a recommendation in its report, not a call |
-| `agent-evals` | `spec-author`'s FR, NFR and BR ids | as its behaviour inventory, when the project has a spec |
+| `agent-evals` | reads `spec-author`'s FR, NFR and BR ids (no call) | as its behaviour inventory, when the project has a spec |
 | `spec-author --check` | `test-gen` | a recommendation for the missing tests it lists |
 | `perf-review`, `owasp-top10`, `mcp-builder` | point to `dynamodb-optimizer`, `ui-optimizer`, `owasp-llm-top10`, `secret-history-scan`, `resiliency` | a recommendation in the report, not a call |

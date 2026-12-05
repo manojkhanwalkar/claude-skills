@@ -66,6 +66,7 @@ Work on the batch, not PR by PR: read the doc and the diagram once, make every P
 1. **Design doc.** Load the `anthropic-skills:docs` skill (or the docs connector's guide) once per session, before the first docs call, and read the doc (only the changes since your last read, if you read it this session).
    - If a PR's only follow-up is its change-log row, add the row and nothing else.
    - Otherwise change only the sections Phase 2 named. State what is true now, not the history of how it changed, and keep the doc's headings, tables and voice.
+   - **Never edit a Spec section or tab** (requirements, rules, decisions): a merge that seems to diverge from it is reported as possible drift, with `spec-author --check` recommended. Only the user, through `spec-author`, changes the spec.
    - The change-log or PR-plan row: number, title, merge SHA, date, one line on what changed.
    - Decisions and open items from a trusted findings comment (Phase 1 step 5) go under the doc's open-decisions section.
 2. **Diagram.** If a flow or the architecture changed, read the Design canvas with the Artifact tool and follow its type's instructions to edit the affected pages: the system page for architecture, one flow page per changed flow. Keep box names in step with the code's names.

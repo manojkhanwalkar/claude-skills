@@ -21,8 +21,8 @@ Each check: what it finds, how to detect it, and the fix. Read the whole spec on
 
 ## Numbering
 
-- **Detect:** collect every id with its section and line. Report duplicates, ids cited but never defined, gaps without a tombstone, items without an id, and ids out of numeric order inside a section (in a Draft only; see `format.md`, "Ids").
-- **Fix:** a Draft may be renumbered once, updating every reference. Otherwise add tombstones for gaps, give new ids to unnumbered items, and add an id index rather than renumbering.
+- **Detect:** collect every id with its section and line. Report duplicates, ids cited but never defined, gaps without a tombstone, items without an id, and ids out of numeric order inside a section (any status: a stated reason, such as an execution order, makes the order intentional).
+- **Fix:** while the one Draft renumbering is still allowed (`format.md`, "Ids": Draft or no status, no `Renumbered:` line, an empty citation search), renumber, updating every reference. Otherwise move the text into id order or add an id index; add tombstones for gaps and new ids for unnumbered items. Never renumber a cited id.
 
 ## Testability
 

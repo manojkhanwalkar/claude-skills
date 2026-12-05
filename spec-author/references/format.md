@@ -15,7 +15,8 @@ One spec per product or service. In a repository: `docs/SPEC.md`. In a Claude Do
 # <Product> specification
 
 Status: Draft | Review | Approved · Version 0.3 · 2026-12-04 · Owner: <name>
-Checked against: <short sha>, <date>   (written by spec-author --check)
+Checked against: <full sha> (<date>)   (written by spec-author --check --fix after a full check)
+Renumbered: <date>   (only if the one Draft renumbering happened)
 
 ## Scope
 What this covers, in 3–6 lines. **Non-goals:** what it deliberately doesn't.
@@ -27,22 +28,25 @@ What this covers, in 3–6 lines. **Non-goals:** what it deliberately doesn't.
 
 ## Functional requirements
 ### Tenancy
+(An excerpt: FR-1 and the rest are elided.)
+
 **FR-3** The system shall reject every API call from a suspended tenant with 403.
 - Acceptance: Given tenant T is suspended, when T calls any /v1 endpoint, then the response is 403 with error code TENANT_SUSPENDED, and no event is stored.
-- Status: Confirmed (user, 2026-11-22, D-4) · Priority: Must · Depends on: FR-1
+- Status: Confirmed (user, 2026-11-22) · Priority: Must · Source: D-4 · Depends on: FR-1
 
 ## Non-functional requirements
-| Id | Requirement | Target | Measured by | Status |
-|---|---|---|---|---|
-| NFR-1 | Decision latency | p95 ≤ 100 ms at 50 req/s, warm, excluding OTP waits | k6 arrival-rate test, 10 min | Confirmed |
+| Id | Requirement | Target | Measured by | Priority | Status |
+|---|---|---|---|---|---|
+| NFR-1 | Decision latency | p95 ≤ 100 ms at 50 req/s, warm, excluding OTP waits | k6 arrival-rate test, 10 min | Must | Confirmed (user, 2026-11-22) |
 
 ## Rules
 **BR-2** Bands: score ≥ pass threshold → NOT_FRAUD; score < fraud threshold → FRAUD; otherwise REFER. Fraud threshold < pass threshold, both in 0–100 inclusive; a tenant can't go live until both are set (no defaults).
+- Status: Proposed · Source: Q-1
 
 ## Open questions
 | Id | Question | Owner | Blocks |
 |---|---|---|---|
-| Q-2 | Is a webhook URL required before go-live? | <name> | FR-31 |
+| Q-2 | Is a webhook URL required before go-live? | <name> | FR-5 |
 
 ## Decisions
 | Id | Date | Decision | Affects |
@@ -75,6 +79,11 @@ What this covers, in 3–6 lines. **Non-goals:** what it deliberately doesn't.
 ## Ids
 
 - Prefixes: `FR-`, `NFR-`, `BR-`, `Q-`, `D-`, `T-`.
-- **Permanent once cited** (by code, tests, tasks, tickets, another document). New items take the next free number, even when they sit in an earlier section. Keep an index (an id-ordered list at the end) if readers need to find them.
+- **Permanent once cited.** New items take the next free number, even when they sit in an earlier section. Keep an index (an id-ordered list at the end) if readers need to find them.
+- **Citation search** (run before any renumbering; any hit means the ids are cited):
+  - the code and tests: `git grep -nE '\b(FR|NFR|BR)-[0-9]+'` in every repository that implements the spec;
+  - eval suites' `covers` fields (`agent-evals`), task lists and the spec's own Tasks section;
+  - issues and PRs: `gh search issues "FR-" --repo <owner>/<repo>` (and `gh search prs`);
+  - other documents the user names (design docs, tickets).
 - **Removed:** a one-line tombstone, "FR-12 Removed 2026-12-04: superseded by FR-31". Never delete the line, and never reuse the number.
-- **Draft renumbering:** only while status is Draft and nothing cites the ids, once, before review. Afterwards the ids are frozen.
+- **Draft renumbering:** only while status is Draft (or absent), only when the citation search finds nothing, once, before review; record `Renumbered: <date>` in the header. Afterwards the ids are frozen.
