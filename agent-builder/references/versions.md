@@ -8,9 +8,16 @@ Check versions from the registry and the code on every build (SKILL.md, Section 
 |---|---|---|---|
 | a2a-java SDK | `org.a2aproject.sdk:a2a-java-sdk-*` | 1.5.1.Final | The old group `io.github.a2asdk` stopped at 1.0.0.Alpha3; it still resolves, so a stale snippet silently pulls a pre-1.0 SDK |
 | LangChain4j | `dev.langchain4j:langchain4j-bom` | 1.24.1 | |
-| LangChain4j community and beta | `dev.langchain4j:langchain4j-community-bom` | 1.24.1-beta34 | Beta-only; holds `langchain4j-agentic-a2a`. Use the beta that matches the stable BOM |
+| LangChain4j agentic A2A client | `dev.langchain4j:langchain4j-agentic-a2a` | 1.24.1-beta34 | Beta-only, but managed by the stable `langchain4j-bom` (as `${langchain4j.beta.version}`); the community BOM doesn't list it |
 | LangGraph4j | `org.bsc.langgraph4j:langgraph4j-bom` | 1.9.11 | 2.0.0-beta1 and beta2 exist, and Maven's `<release>` tag points at the beta. Stay on 1.x unless asked |
 | Spring Boot | `org.springframework.boot:spring-boot-starter-parent` | 4.2.0 | Boot 4 moves Jackson to `tools.jackson` |
+
+## Spring Boot 4 and the dependencies
+
+- Server module: `org.a2aproject.sdk:a2a-java-sdk-transport-jsonrpc` and `a2a-java-sdk-common` (version as a property), `spring-boot-starter-webmvc`, `spring-boot-starter-validation`; `langchain4j` plus the model's module; `langgraph4j-core`.
+- Test scope: `spring-boot-starter-webmvc-test`, and `langchain4j-agentic-a2a` for the contract test's client.
+- Client module: `langchain4j-agentic-a2a`.
+- Boot 4 names: `@MockitoBean` (`org.springframework.test.context.bean.override.mockito`; `@MockBean` is gone), `@LocalServerPort` in `org.springframework.boot.test.web.server`, `WebServerInitializedEvent` in `org.springframework.boot.web.server.context`, Jackson 3 under `tools.jackson`.
 
 ## Changes that broke builds
 
@@ -36,7 +43,7 @@ unzip -p ~/.m2/repository/<group path>/<artifact>/<v>/<artifact>-<v>-sources.jar
 unzip -l ~/.m2/repository/<group path>/<artifact>/<v>/<artifact>-<v>.jar | grep META-INF/services
 
 # The reference server for that release
-gh api "repos/a2aproject/a2a-java/git/refs/tags" --jq '.[].ref' | tail
+gh api "repos/a2aproject/a2a-java/git/refs/tags" --paginate --jq '.[].ref' | sed 's#refs/tags/##' | sort -V | tail   # or grep the exact tag
 gh api "repos/a2aproject/a2a-java/contents/<path>?ref=<tag>" --jq .content | base64 -d
 ```
 

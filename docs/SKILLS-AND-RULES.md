@@ -1,6 +1,6 @@
 # Skills and working rules
 
-A guided tour of this repository for someone meeting it for the first time: what the 31 skills are, how to install them, how they fit together, and the working rules they enforce.
+A guided tour of this repository for someone meeting it for the first time: what the 32 skills are, how to install them, how they fit together, and the working rules they enforce.
 
 - [Why this exists](#why-this-exists)
 - [Install](#install)

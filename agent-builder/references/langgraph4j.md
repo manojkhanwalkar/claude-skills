@@ -22,7 +22,7 @@ LangGraph4j (`org.bsc.langgraph4j`) is the Java port of LangGraph: a `StateGraph
 ## Building and invoking
 
 - Nodes are `node_async(state -> Map.of(KEY, value))`; edges are `addEdge(from, to)` or `addConditionalEdges(from, edge_async(router), Map.of(label, target))`. Start at `START`, finish at `END`.
-- Compile once (`graph.compile()`, or with a `CompileConfig`) and reuse the compiled graph; it is thread-safe to invoke concurrently.
+- Compile once (`graph.compile()`, or with a `CompileConfig`) and reuse the compiled graph; concurrent invocations are safe when each run has its own `threadId` (runs sharing a saver and a `threadId` mix their checkpoints).
 - **Invoke** with `compiled.invoke(GraphInput.args(map), RunnableConfig.builder().build())`, and stream with `stream(GraphInput, config)`. Every `Map`-taking `invoke` and `stream` overload is deprecated for removal.
 - A `threadId` in the `RunnableConfig` scopes checkpoints to one conversation.
 - Bound every loop: a step counter in state, checked by the router, with a fallback edge to `END` when it runs out.

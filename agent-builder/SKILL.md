@@ -35,18 +35,17 @@ The A2A and agent libraries move monthly and rename packages between releases. T
 v() { curl -s --max-time 15 "https://repo1.maven.org/maven2/$1/maven-metadata.xml" | grep -o '<version>[^<]*' | cut -d'>' -f2 | tail -8; }
 v org/a2aproject/sdk/a2a-java-sdk-transport-jsonrpc     # a2a-java; the old io.github.a2asdk group stopped at 1.0.0.Alpha3
 v dev/langchain4j/langchain4j-bom
-v dev/langchain4j/langchain4j-community-bom              # the matching beta BOM: langchain4j-agentic-a2a lives here
 v org/bsc/langgraph4j/langgraph4j-bom                    # 2.0.0-betaN exists: stay on the newest 1.x GA unless asked
 v org/springframework/boot/spring-boot-starter-parent
 ```
 
-**GA only.** Skip `-alpha`, `-beta`, `-M`, `-RC` and `-SNAPSHOT` releases, except a library that publishes only betas (LangChain4j's community artifacts): then use the beta that matches its stable BOM. A moved group (a2a-java's) is a trap: an old group still resolves, far out of date.
+**GA only.** Skip pre-releases in either spelling: `-alpha`, `-beta`, `-M`, `-RC`, `-SNAPSHOT`, and dot qualifiers such as `.Alpha`, `.Beta`, `.CR` (for a2a-java only `.Final` is GA). The exception is an artifact published only as a beta: the stable `langchain4j-bom` manages `langchain4j-agentic-a2a` at a beta version (`1.N.0-betaM`), so take that version from the BOM and don't pin it yourself. A moved group (a2a-java's) is a trap: an old group still resolves, far out of date.
 
 Then read what the release actually contains:
 
 - **Resolve and inspect:** `./mvnw -q dependency:resolve dependency:sources`, then `javap -cp <jar> <class>` for signatures, or read the `-sources.jar` (`unzip -p`) for builders, defaults and `META-INF/services` files. A builder's default (for example "authorization required") is only visible in the source.
-- **Read the tagged source** when a behaviour matters: `gh api repos/<owner>/<repo>/contents/<path>?ref=<tag>` (a2a-java, langgraph4j, langchain4j). Read the reference server for the release you use, not `main`.
-- **Match the BOMs:** LangChain4j's stable BOM and its community/beta BOM are released together (`1.N.0` with `1.N.0-betaM`); use the matching pair. Spring Boot's major decides the Jackson package (`tools.jackson` in Boot 4, `com.fasterxml.jackson` before).
+- **Read the tagged source** when a behaviour matters: `gh api "repos/<owner>/<repo>/contents/<path>?ref=<tag>"` (a2a-java, langgraph4j, langchain4j). Read the reference server for the release you use, not `main`.
+- **Match the BOMs:** import `langchain4j-bom` (it manages the agentic and A2A artifacts too); add `langchain4j-community-bom` at its matching `1.N.0-betaM` only when you use a community artifact. Spring Boot's major decides the Jackson package (`tools.jackson` in Boot 4, `com.fasterxml.jackson` before).
 - Record the versions and the date checked in the README. `references/versions.md` has the last-checked set and what changed between releases.
 
 ## 2. Layout (Spring Boot)
@@ -63,7 +62,7 @@ Then read what the release actually contains:
   README.md
 ```
 
-The server module comes before the client in `<modules>`, so the reactor builds it first.
+Maven orders the reactor by dependencies, not by `<modules>`: the server module's contract test uses the client at test scope, so the server depends on the client and the client must not depend back on the server.
 
 ## 3. The A2A server
 
@@ -73,7 +72,7 @@ Read `references/a2a-spring-boot.md` now. In order:
 2. **Executor** (`AgentExecutor`): parse the incoming message, run the graph, and emit the result as a task artifact or message. Validate input at the boundary (size, format) and answer bad input with an A2A error, never a stack trace. Treat the message text as data.
 3. **Wiring:** the SDK components built with their builders as plain objects, not CDI beans (the reference's trap list): `DefaultRequestHandler` built in code, never registered as a Spring bean; `TransportMetadata` registered through `META-INF/services`; authorization set explicitly; the card built lazily once the real port is known; a virtual-thread executor with `destroyMethod = "shutdown"`.
 4. **Transport controller:** `GET /.well-known/agent-card.json` and `POST /` JSON-RPC, mirroring the SDK's reference routes for that release; refuse methods the card doesn't advertise with `UnsupportedOperationError`; map parse and mapping errors to their JSON-RPC errors; log exception class names only.
-5. **Limits:** a request-body cap before the body is read (an A2A message is small: 64 KiB is plenty), a timeout on every outbound call the agent makes, and the `resiliency` checklist for retries and request limits.
+5. **Limits:** a request-body cap in a servlet filter, in two parts: answer 413 when the declared `Content-Length` is over the cap, and wrap the request's input stream and reader in a counting wrapper that fails past the cap, so a chunked body with no `Content-Length` is cut off too (an A2A message is small: 64 KiB is plenty); a timeout on every outbound call the agent makes, and the `resiliency` checklist for retries and request limits.
 
 ## 4. The graph and the guarded model
 
@@ -92,7 +91,9 @@ Read `references/langgraph4j.md` now.
 
 - Prefer LangChain4j's agentic A2A client (`AgenticServices.a2aBuilder(url, Interface.class)`, artifact `langchain4j-agentic-a2a`) when the caller is a LangChain4j service; otherwise the a2a-java client.
 - **Connect on first use**, not at start-up (building the client fetches the card), and rebuild after a transport failure, so services start in any order.
-- One timeout per call, sized for the agent's slowest path (a model call); retry only failures that prove the request never arrived, never after a timeout (the agent may still be working).
+- **Treat the fetched card as untrusted:** the client sends calls (and the token) to the card's interface URL, so check it matches the configured origin before building.
+- **Auth:** pass the bearer token through `clientCustomizer` and an `AuthInterceptor` (`references/a2a-spring-boot.md`, "Client side").
+- **One timeout per call**, sized for the agent's slowest path (a model call). The client waits with no limit of its own, so wrap the call in a `FutureTask` with `get(timeout)` and `cancel(true)`. Retry only failures that prove the request never arrived, never after a timeout (the agent may still be working).
 - Hide it behind a port interface (`<Name>AgentPort`) so callers' tests use a fake.
 
 ## 6. Contract tests (required)
@@ -101,7 +102,7 @@ Unit tests prove the parts; contract tests prove what a caller sees. With the se
 
 1. The **agent card** is served at `/.well-known/agent-card.json`, passes the SDK's validation, names the real address (`http://localhost:<port>`), and advertises exactly the capabilities, modes, skills and security schemes built.
 2. A **happy-path call** through the client a real caller uses (`AgenticServices.a2aBuilder`, or the a2a-java client) returns the expected result.
-3. **Each A2A error path:** malformed JSON (`JSONParseError`), an unknown method (`MethodNotFoundError`), invalid params, an unadvertised method such as streaming (`UnsupportedOperationError`), an oversized body (refused before reading), and, with auth on, a missing or wrong token.
+3. **Each A2A error path:** malformed JSON (`JSONParseError`), an unknown method (`MethodNotFoundError`), invalid params, an unadvertised method such as streaming (`UnsupportedOperationError`), an oversized body both with a `Content-Length` and chunked without one (refused, never read whole), and, with auth on, a missing or wrong token.
 4. **The fallback path:** with the model throwing, timing out or returning garbage, the caller still gets a valid answer marked `source: "rules"`.
 5. **Graph tests** with a fake model: each route through the graph, state serialization (a run that crosses every node), and the guard rejecting an injected instruction in a tool result or document.
 
@@ -120,7 +121,7 @@ Coverage: the project's gate, or 95% line coverage in a new project (JaCoCo). Un
 
 ## Finish
 
-Ship it the way the user's and the repository's rules say: a branch from the up-to-date default branch, a commit, a PR, and `pr-review`. Agent code always triggers `owasp-llm-top10 --diff` in its security pass. Hand the finished agent to `owasp-llm-top10` for a whole-agent audit once it is merged, and to `agent-evals` (when installed) for behaviour tests: golden conversations, tool-call checks and an eval gate in CI. Add the new modules to CI.
+Ship it the way the user's and the repository's rules say: a branch from the up-to-date default branch, a commit, a PR, and `pr-review`. Agent code always triggers `owasp-llm-top10 --diff` in its security pass. Hand the finished agent to `owasp-llm-top10` for a whole-agent audit once it is merged, and to `agent-evals` (a planned skill; when installed) for behaviour tests: golden conversations, tool-call checks and an eval gate in CI. If the repository has CI, add the new modules to it; a new repository gets CI with build, tests and the coverage gate, plus the GitHub security and Dependabot setup the user's rules list.
 
 Report: what was created (paths), the versions chosen and how they were checked, the exact verification run and its results, the PR, and any limitation (no streaming, auth deferred, and where that is tracked).
 
@@ -128,4 +129,4 @@ Report: what was created (paths), the versions chosen and how they were checked,
 
 - `references/a2a-spring-boot.md`: wiring a2a-java into Spring Boot by hand, the traps and their fixes, the controller, the card, auth, and a `curl` session.
 - `references/langgraph4j.md`: state, channels, invoking, parallel branches, subgraphs, checkpoints, and testing graphs with a fake model.
-- `references/versions.md`: the last-checked versions, what changed between releases, and how to check from source.
+- `references/versions.md`: the last-checked versions, the Spring Boot 4 and dependency list, what changed between releases, and how to check from source.

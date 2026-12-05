@@ -40,7 +40,7 @@ The plugin is instructions and a few local scripts. It has no hooks, MCP servers
 - **Sends, to GitHub through your own `gh`:** pull requests, PR comments, merges and branch deletions on your repositories; new repositories that `javatopython-converter` creates (private unless you pass `--public`); public issues and close comments that `emulator-fidelity` files only after you approve the first one (otherwise `--report-only`).
 - **Sends, to claude.ai through your own connectors:** `post-merge-sync`, `javatopython-converter` and `token-efficiency-review` update a design doc, system diagram or catalogue doc only when your project memory or rules name one.
 - **Sends, to a secret's issuer:** `secret-history-scan` checks whether a found secret is live only with `--verify` and your yes, and sends it nowhere else.
-- **Fetches:** public documentation and registry metadata (for example Maven Central versions in `mcp-builder`), and the `npx` accessibility tools in `ada-compatibility` only if you agree.
+- **Fetches:** public documentation and registry metadata (for example Maven Central versions and tagged library source through `gh api` in `mcp-builder` and `agent-builder`), and the `npx` accessibility tools in `ada-compatibility` only if you agree.
 - **Stores:** reports in your scratchpad or the path you give, review rules in your repository's `.claude/review-rules.md`, and counters in Claude Code's project memory. Nothing is kept anywhere else.
 - **Credentials:** none are bundled or requested; secrets found by scans are always masked.
 
