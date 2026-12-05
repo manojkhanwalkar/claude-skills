@@ -9,6 +9,8 @@ A guided tour of this repository for someone meeting it for the first time: what
 - [The working rules](#the-working-rules)
 - [Keeping the skills honest](#keeping-the-skills-honest)
 
+> First time? Start with [GETTING-STARTED.md](GETTING-STARTED.md), a ten-minute introduction.
+
 ## Why this exists
 
 This is a set of 34 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
