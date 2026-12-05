@@ -24,8 +24,9 @@ with a MAJOR.MINOR.PATCH `version`, and its `skills` list names every skill dire
 entries ("source": "./") then include one with its `name`, all carry that `name`, and no `skills` or `strict: false` (with a plugin.json,
 an entry's skills are appended to the manifest's, and `strict: false` beside them is a load conflict).
 Without a plugin.json, the `skills` lists of the marketplace's root entries are checked the same way.
-And for the skill index (tools/skills-index.json, when present): every skill is in exactly one category
-(skill_index.check_index).
+And for the skill index (tools/skills-index.json, required beside tools/skill_index.py): every skill is in
+exactly one category, and the marketplace lists each category as manoj-<category> from its
+plugin/<category> branch (skill_index.check_index, skill_index.check_marketplace).
 
 Warnings (printed, never failing): a description over LISTING_BUDGET characters, the per-skill share
 that keeps the whole skill listing within Claude Code's budget.

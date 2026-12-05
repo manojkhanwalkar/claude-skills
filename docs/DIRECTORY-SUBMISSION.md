@@ -14,6 +14,7 @@ Sources (read 2026-11-26):
 
 | Decision | Choice | Why |
 |---|---|---|
+| Category plugins | Marketplace-only: `manoj-core`, `manoj-security` and the rest come from generated `plugin/<category>` branches, not the root | Only `manoj-skills` (the root `plugin.json`) is submitted to the directory; the root keeps its `plugin.json` because the directory blocks a root without one. Each category is built and checked with `--profile directory` in CI, so it could be submitted from its branch later |
 | Manifest | Add `.claude-plugin/plugin.json` | The directory reads a folder that contains `.claude-plugin/plugin.json`; without one, validation blocks with **No plugin.json** [checklist]. It also sets `description`, `author`, `homepage` and `repository` [publish, step 5]. |
 | Where the skills are listed | In `plugin.json` (`skills`: the 27 folders, as `./<dir>`) | The directory reads `plugin.json`, not the marketplace entry. `skills` accepts folders that each hold a `SKILL.md` [manifest]. |
 | `strict` in `marketplace.json` | Removed (defaults to `true`), along with the entry's `skills` list | With a `plugin.json` present, `strict: false` plus a `skills` list in the entry fails to load with "conflicting manifests", and with `strict: true` the entry's skills are appended to the manifest's, which would list each skill twice [manifest, "How entry fields combine"]. The entry keeps the same `name` as `plugin.json` [publish]. |

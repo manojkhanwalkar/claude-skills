@@ -53,13 +53,22 @@ jobs:
           fi
           tar -xzf "$cli/$tgz" -C "$cli"
           "$cli/package/claude" plugin validate --strict .
+          # Each category plugin, built the way publish-plugins.yml publishes it to plugin/<category>.
+          categories="$(python3 -c 'import json; print(" ".join(json.load(open("tools/skills-index.json"))["categories"]))')"
+          [ -n "$categories" ] || { echo "::error::no categories in tools/skills-index.json"; exit 1; }
+          for category in $categories; do
+            python3 tools/skill_index.py build-plugin "$category" "$RUNNER_TEMP/plugin-$category" > /dev/null
+            "$cli/package/claude" plugin validate --strict --profile directory "$RUNNER_TEMP/plugin-$category"
+          done
       - name: Plugin version raised when what the plugin ships changes
         if: github.event_name == 'pull_request'
         run: |
           # HEAD is the PR's merge commit; HEAD^1 is the base branch it merges into. Everything in the
           # repository ships with the plugin except the README (the listing reads it, no install needs
-          # it), docs/, the validator and CI.
+          # it), docs/, the validator and CI. The skill index and its builder are shipped: they decide what
+          # each category plugin (plugin/<category>) holds, and those copy this version.
           changed="$(git diff --name-only HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude)docs' ':(exclude)tools' ':(exclude).github')"
+          changed="$changed$(git diff --name-only HEAD^1 HEAD -- tools/skills-index.json tools/skill_index.py)"
           old="$(git show HEAD^1:.claude-plugin/plugin.json 2>/dev/null | jq -r '.version // empty' || true)"
           new="$(jq -r '.version' .claude-plugin/plugin.json)"
           if [ -z "$changed" ] || [ -z "$old" ]; then
