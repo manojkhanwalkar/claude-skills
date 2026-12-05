@@ -1,7 +1,7 @@
 {
   "name": "manoj-skills",
   "displayName": "Manoj Skills",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Claude Code skills that take code from pull request to merge: reviews, CI fixes, security, compliance and WCAG audits, performance, resilience and upkeep. Built for Claude Code; most need git, gh and a shell.",
   "author": {
     "name": "Manoj Khanwalkar",
@@ -35,6 +35,7 @@
   "skills": [
     "./ada-compatibility",
     "./agent-builder",
+    "./agent-evals",
     "./api-audit",
     "./compliance-check",
     "./concurrency-audit",

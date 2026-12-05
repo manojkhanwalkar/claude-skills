@@ -1,6 +1,6 @@
 # Skills and working rules
 
-A guided tour of this repository for someone meeting it for the first time: what the 32 skills are, how to install them, how they fit together, and the working rules they enforce.
+A guided tour of this repository for someone meeting it for the first time: what the 33 skills are, how to install them, how they fit together, and the working rules they enforce.
 
 - [Why this exists](#why-this-exists)
 - [Install](#install)
@@ -11,7 +11,7 @@ A guided tour of this repository for someone meeting it for the first time: what
 
 ## Why this exists
 
-This is a set of 32 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
+This is a set of 33 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
 
 The skills exist to make a few habits automatic, whoever (or whatever) writes the code:
 
@@ -82,6 +82,7 @@ Getting a red PR green and a conflicting PR mergeable, without cutting corners.
 | `fix-ci` | Reads the failed logs, finds the real cause, reproduces and fixes it with a test. It never skips tests, lowers a gate or drops a required check. |
 | `resolve-conflicts` | Merges the base branch into a conflicting PR in a scratch worktree and keeps the intent of both sides. No rebase, no force-push; it asks when the intent is unclear. |
 | `test-gen` | Raises coverage to the target with tests that check real outcomes, and proves they bite with a mutation check. It never adds exclusions to reach the number. |
+| `agent-evals` | Tests an agent's behaviour with golden cases: facts, decisions, tool calls, stability across runs, and cost and latency budgets, gated in CI. |
 
 ### Security and compliance
 
