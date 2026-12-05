@@ -21,7 +21,7 @@ Each check: what it finds, how to detect it, and the fix. Read the whole spec on
 
 ## Numbering
 
-- **Detect:** collect every id with its section and line. Report duplicates, ids cited but never defined, gaps without a tombstone, items without an id, and ids out of numeric order inside a section (any status: a stated reason, such as an execution order, makes the order intentional).
+- **Detect:** run `scripts/spec_ids.py` (SKILL.md, Phase 3), with the spec's own id pattern if it declares one, then read each reported id in context: a stated order, a tombstone or a deliberate exclusion settles it. Report duplicates, ids cited but never defined, gaps without a tombstone, items without an id, and ids out of numeric order inside a section (any status: a stated reason, such as an execution order, makes the order intentional).
 - **Fix:** while the one Draft renumbering is still allowed (`format.md`, "Ids": Draft or no status, no `Renumbered:` line, an empty citation search), renumber, updating every reference. Otherwise move the text into id order or add an id index; add tombstones for gaps and new ids for unnumbered items. Never renumber a cited id.
 
 ## Testability
@@ -31,7 +31,7 @@ Each check: what it finds, how to detect it, and the fix. Read the whole spec on
 
 ## Status
 
-- **Detect:** items with no status; Confirmed with no source; Proposed items that code, tasks or other Confirmed items depend on; a header saying Approved while Must items are Proposed or blocked.
+- **Detect:** items with no status (waived on a spec whose document-level status and resolved-questions table cover them, SKILL.md Phase 1; the other checks here still run on it); Confirmed with no source; Proposed items that code, tasks or other Confirmed items depend on; a header saying Approved (or Final, which counts as Approved) while Must items are Proposed or blocked by a question with no default.
 - **Fix:** mark unstatused items Proposed; ask for sources; fix the header.
 
 ## Missing rules
@@ -59,8 +59,24 @@ Each concept a requirement relies on must be defined once. Walk every requiremen
 
 - **Detect:** requirements that narrate ("we decided", "originally", "after discussion", "changed from … to …", "agreed"); sections organised by meeting or date rather than by feature; decisions with no requirement stating their effect.
 - **Fix:** for each decision, one `D-n` row, and the requirement it affects rewritten as current behaviour citing it. A document that is wholly a decision record becomes the Decisions section of a new spec written in Phase 2.
+- **History in a build spec:** change history that takes a large share of a spec an implementer reads in full (roughly 15% or more) moves to its own change-log file, with a pointer in the header: in a repository, in the PR; in a Claude Doc, proposed as a suggestion (a History tab or doc), never removed directly; for a file outside a repository, in the improved copy. Before moving it, check that names the history says were removed or renamed no longer appear in the body.
+
+## Contracts and deliverables
+
+- **Detect:** list every payload, type, file and resource the spec names (schemas, messages, config files, documents to deliver). Each needs a definition: a schema file, a field list or a section. Compare the deliverables checklist with the body both ways.
+- **Fix:** a Proposed definition (the file name and where it lives) with a question, and the checklist item added or removed.
+
+## Build-spec process
+
+- **Detect:** in a spec written for an implementer (phases, checkpoints, working rules), a step with an external side effect (creating a repository, the first push to a remote, enabling a real data source, spending money) without a stop for the user; rules (named sub-rules such as `G1`, working rules) that the spec's own traceability pattern doesn't cover. `spec_ids.py --pattern` lists the latter.
+- **Fix:** add the checkpoint; ask whether the uncovered rules should be traced (they may be process rules on purpose).
+
+## Model-judged behaviour
+
+- **Detect:** requirements whose result depends on a model's judgment (ranking by a profile, the quality of advice or explanations, tone), verified only by tests that script the model. Such tests prove the plumbing, not the behaviour.
+- **Fix:** name the verification that can fail on the real model: an `agent-evals` suite (golden cases, stability across runs) or a live check with a rubric. If the spec defers it, say where, as a known gap.
 
 ## Completeness
 
-- **Detect:** missing scope or non-goals; no error behaviour; no NFRs for latency, availability, security, privacy, data retention, observability where they apply; personal, payment or financial data, consent, tracking, AI decisions or EU users mentioned without the requirements those bring.
+- **Detect:** missing scope or non-goals; no error behaviour; a user-facing UI with no accessibility requirement (WCAG 2.2 AA, verified with `ada-compatibility` and axe checks); no NFRs for latency, availability, security, privacy, data retention, observability where they apply; personal, payment or financial data, consent, tracking, AI decisions or EU users mentioned without the requirements those bring.
 - **Fix:** `Q-n` per gap. For regulated areas, point to `compliance-check` or `digital-regulation-check` rather than drafting legal requirements.
