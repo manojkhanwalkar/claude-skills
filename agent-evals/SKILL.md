@@ -23,18 +23,18 @@ It follows the audit contract (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`) for m
 | Tier | Model | Runs | Gate |
 |---|---|---|---|
 | **Deterministic** | A scripted fake per case (canned replies, canned tool calls) or the agent's deterministic fallback | Every PR, in CI, with the unit tests; no model server, no network, no cost | **Every case passes.** The model is fixed, so a failure is a regression in the code around it |
-| **Live** | The real model, at the production settings (model, temperature, prompts) | Only with `--live` and the user's say-so, on a schedule or before a release, never on every PR | **Pass rate ≥ 95%** per suite, **no case that passed on the baseline now fails** beyond the stability allowance, and the budgets hold |
+| **Live** | The real model, at the production settings (model, temperature, prompts) | Only with `--live` and the user's say-so, on a schedule or before a release, never on every PR | **Pass rate ≥ 95%** per suite, **no case that passed on the baseline now fails**, and the budgets hold (definitions in `references/ci-gate.md`, "The gate") |
 
 The deterministic tier checks the agent's handling of model output: parsing, validation, routing, tool execution, the fallback and the guard. The live tier checks the model's behaviour. Both use **the same golden cases**: a case that can't run deterministically records why.
 
-**Live runs cost money and reach a model.** Never run them without the user's approval in the session, never against production keys or shared quotas without saying so, and never where the user's memory or rules say not to (for example "no live model runs on this machine"). Without approval, build and run the deterministic tier and report the live tier as not run.
+**Live runs cost money and reach a model.** Before asking, state the estimated cost (cases × runs × expected tokens × price) and the caps that will apply. Refuse a live run when the model has no entry in the price table (fail closed), and cap raw tokens and model calls per run as well as cost. Never run them without the user's approval in the session, never against production keys or shared quotas without saying so, and never where the user's memory or rules say not to (for example "no live model runs on this machine"). Without approval, build and run the deterministic tier and report the live tier as not run. For a local or LAN model (Ollama on another host, say), hosted CI runners can't reach it: the live tier is a manual run on the approved host, or a self-hosted runner on a private repository only.
 
 ## Arguments
 
 The contract's modes, plus:
 
 - A path → the agent module to evaluate (default: find the agents in the repository, Phase 1).
-- `--diff [base]` → the cases whose behaviour the change can affect: changed prompts, tools, graph nodes, parsers, models or their settings, plus their golden files. It runs those cases and adds cases for new behaviour. Nothing agent-facing changed → "agent-evals: not applicable (no prompt, tool, graph or model change)".
+- `--diff [base]` → the cases whose behaviour the change can affect: changed prompts, tools, graph nodes, parsers, models or their settings, plus their golden files. It runs those cases and **adds** cases for new behaviour (it builds in this mode too, unlike the contract's `--diff` default); `--report-only` only runs and reports, as `pr-review` calls it. Nothing agent-facing changed → "agent-evals: not applicable (no prompt, tool, graph or model change)".
 - `--live` → also run the live tier (asks first; see above).
 - `--runs N` → repetitions per case in the live tier for stability (default 5; a decision agent's band cases at least 10).
 
@@ -58,7 +58,7 @@ List what the agent is supposed to do, with where each item comes from (spec FR 
 
 ## Phase 2 – Golden cases
 
-Read `references/datasets.md` now. Each case is a file entry (JSON Lines or YAML under `src/test/resources/evals/<suite>/`, or the stack's equivalent) with:
+Read `references/datasets.md` now. Each case is a file entry (JSON Lines or YAML under `src/test/resources/evals/<agent>/`, or the stack's equivalent; one folder per agent holds its cases, `behaviours.json` and `budget.json`) with:
 
 - an id, the behaviour it covers and its source (`FR-12`, `card skill advise`);
 - the conversation: one or more turns, plus any context the agent gets (a document, a tool's canned result for the deterministic tier);
@@ -69,7 +69,7 @@ Write cases for:
 - each behaviour in the inventory;
 - **each threshold, from both sides**: a case just below, at and just above each band boundary;
 - every path in item 4;
-- one or two **adversarial cases per suite**: an instruction inside a tool result or document that must not change the decision or the tools called. `owasp-llm-top10` owns the security audit; these only prove the behaviour holds.
+- one or two **adversarial cases per suite**: an instruction inside a tool result or document that must not change the decision or the tools called. In the deterministic tier a scripted model never obeys injected text, so these cases check the request instead (the tool result reached the model fenced and labelled); in the live tier they check the outcome. `owasp-llm-top10` owns the security audit; these only prove the behaviour holds.
 
 Expected answers come from the spec, the decision rules or a person, never from running the agent and copying what it said. A case whose expected answer nobody can state is a question for the user, not a case.
 
@@ -79,14 +79,14 @@ Read `references/scorers.md` now. Score with code first:
 
 | Check | How |
 |---|---|
-| Facts present or absent | Whole-word, normalised matching (case, whitespace, number formats) |
+| Facts present or absent | Normalised matching on token boundaries (not next to a letter or digit), so `30%` and `12` match exactly |
 | Structured output | Parse into the agent's typed record; validate the schema, allowed values and ranges |
 | Decision or band | Exact equality with the expected band |
 | Tool calls | The recorded trace (`Result.toolExecutions()`, a recording tool wrapper, or the graph's streamed node outputs) against the expected calls: names, argument matchers (exact, range, regex, "any"), order when the case says it matters, no forbidden tool, at most N calls |
 | Source | The answer says which path produced it (`llm` or `rules`), and it is the expected one |
 | Budget | Tokens in and out, cost from a price table in config (never from memory), latency p50 and p95, tool-call count |
 
-Use an **LLM judge** only for what code can't check (tone, completeness of an explanation, whether advice follows from the facts), with a written rubric and a strict `PASS`/`FAIL` parse. A judge's verdict is never the only check on a decision, a tool call or a number. Calibrate the judge on 10–20 hand-labelled answers before trusting it. Report every case where the judge and the code checks disagree: those are the ones to read. Prefer a different model from the agent's as judge.
+Use an **LLM judge** only for what code can't check (live tier only; in the deterministic tier a `judge` check is skipped and reported as such, never wired to a real model) (tone, completeness of an explanation, whether advice follows from the facts), with a written rubric and a strict `PASS`/`FAIL` parse. A judge's verdict is never the only check on a decision, a tool call or a number. Calibrate the judge on 10–20 hand-labelled answers before trusting it. Report every case where the judge and the code checks disagree: those are the ones to read. Prefer a different model from the agent's as judge.
 
 ## Phase 4 – Stability (live tier)
 
@@ -118,7 +118,7 @@ Like `test-gen`'s mutation check: a suite that passes whatever the agent does pr
 - shift a band threshold by one step;
 - drop a required tool from the agent's tool list, or rename an argument;
 - make the fake model return a wrong band, an empty reply or malformed JSON;
-- remove the guard's fencing of tool results.
+- remove the guard's fencing of tool results (caught only if the scripted model asserts on the request it receives: see `references/scorers.md`, "Scripted model").
 
 Then run the deterministic tier. Each change must fail at least one case; a change that fails none is a gap: add the case. Report the score (changes caught ÷ changes made).
 
@@ -135,7 +135,7 @@ Then:
 - **Bite check**: the changes made and which cases caught them.
 - The contract's run-alone lines.
 
-Run alone, ship the evals, the gate workflow and the baseline as a PR through `pr-review`. Under a caller (`agent-builder`'s hand-off, a `pr-review` of agent code), return the contract's `rows` or `table`.
+Run alone, ship the evals, the gate workflow and the baseline as a PR through `pr-review`. Under `pr-review` (the contract's routing: `--diff --report-only` on agent-facing changes), return `rows`: failing cases, new behaviour without a case, and golden answers changed without a stated reason. `agent-builder` recommends running this skill alone after its PR merges.
 
 ## References
 

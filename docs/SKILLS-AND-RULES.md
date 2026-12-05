@@ -82,7 +82,6 @@ Getting a red PR green and a conflicting PR mergeable, without cutting corners.
 | `fix-ci` | Reads the failed logs, finds the real cause, reproduces and fixes it with a test. It never skips tests, lowers a gate or drops a required check. |
 | `resolve-conflicts` | Merges the base branch into a conflicting PR in a scratch worktree and keeps the intent of both sides. No rebase, no force-push; it asks when the intent is unclear. |
 | `test-gen` | Raises coverage to the target with tests that check real outcomes, and proves they bite with a mutation check. It never adds exclusions to reach the number. |
-| `agent-evals` | Tests an agent's behaviour with golden cases: facts, decisions, tool calls, stability across runs, and cost and latency budgets, gated in CI. |
 
 ### Security and compliance
 
@@ -106,6 +105,7 @@ Improving a codebase rather than a single change, in small steps verified by the
 | `deep-review` | Reviews an entire codebase for bugs, concurrency, performance, UI loading, APIs, Java modernization, duplication, readability, security and resilience, and fixes what it proves. Ships as its own PR. |
 | `design-patterns` | Finds design smells (type switches, god classes, hard-wired dependencies) and fixes each with the simplest design that removes it, which is sometimes "no pattern needed". |
 | `perf-review` | Finds hot paths first, then N+1 calls, scans, unbounded memory and blocking calls, with a cost estimate for each and a benchmark or load test as proof. |
+| `agent-evals` | Tests an agent's behaviour with golden cases: facts, decisions, tool calls, stability across runs, and cost and latency budgets, gated in CI. |
 | `concurrency-audit` | Finds data races, check-then-act, deadlocks, lost interrupts, leaked executors and virtual-thread pitfalls, proves each with a stress test, and fixes it with the simplest correct construct. |
 | `api-audit` | Checks REST/JSON APIs: methods and status codes, RFC 9457 errors, validation, pagination, compatibility, idempotency, ETags and object-level authorization; fixes what doesn't break clients. |
 | `java-modernizer` | Moves Java code to the features of the JDK it builds for (records, pattern matching, text blocks, `java.time`) and off deprecated APIs; plans JDK upgrades. |
