@@ -14,7 +14,7 @@ model wrote when it started the agent (local-only text, never published). It nev
 file contents, command arguments or output, or any other transcript text, including in errors.
 
 Usage: usage_report.py [--projects DIR] [--since TIME] [--days N] [--top N] [--json]
-                       [--skills DIR] [--context TOKENS] [--desc-target N]
+                       [--skills DIR] [--context TOKENS] [--desc-target N] [--settings FILE]
 Standard library only.
 """
 
@@ -37,7 +37,8 @@ SLASH = re.compile(r"<command-name>/?([A-Za-z0-9:_-]{1,64})</command-name>")   #
 ERROR_KIND = re.compile(r"^[a-z_]{1,30}$")
 # Claude Code lists every skill as "- name: description" in a budget of 1% of the context window at
 # about 4 characters per token, each description cut at 1,536 characters. Over budget, it drops the
-# descriptions of some skills, which then trigger worse. SLASH_COMMAND_TOOL_CHAR_BUDGET overrides it.
+# descriptions of some skills, which then trigger worse. The `skillListingBudgetFraction` setting
+# changes the 1% (read from --settings); SLASH_COMMAND_TOOL_CHAR_BUDGET overrides it.
 LISTING_SHARE, CHARS_PER_TOKEN, MAX_DESC = 0.01, 4, 1536
 # The second word is printed only when it is one of these well-known subcommands.
 KNOWN = {
@@ -237,7 +238,20 @@ def description_of(skill_md: Path) -> tuple[str, str]:
     return name, description
 
 
-def skill_listing(skills: Path, context: int, target: int, top: int) -> dict | None:
+def listing_share(settings: Path) -> float:
+    """The listing's share of the context window: `skillListingBudgetFraction` from the settings
+    file when it holds a number above 0 and at most 1, else Claude Code's default."""
+    try:
+        value = json.loads(settings.read_text(encoding="utf-8")).get("skillListingBudgetFraction")
+    except (OSError, ValueError, AttributeError):
+        return LISTING_SHARE
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1:
+        return LISTING_SHARE
+    return float(value)
+
+
+def skill_listing(skills: Path, context: int, target: int, top: int,
+                  share: float = LISTING_SHARE) -> dict | None:
     """What the installed skills' descriptions cost in Claude Code's skill listing."""
     if not skills.is_dir():
         return None
@@ -248,8 +262,9 @@ def skill_listing(skills: Path, context: int, target: int, top: int) -> dict | N
     return {
         "skills": len(sizes),
         "listing_chars": total,
-        "budget": int(context * CHARS_PER_TOKEN * LISTING_SHARE),
-        "budget_1m": int(1_000_000 * CHARS_PER_TOKEN * LISTING_SHARE),
+        "budget_share": share,
+        "budget": int(context * CHARS_PER_TOKEN * share),
+        "budget_1m": int(1_000_000 * CHARS_PER_TOKEN * share),
         "desc_target": target,
         "over_target": len(over),
         "longest": [{"skill": n, "chars": c} for c, n in over[:top]],
@@ -309,7 +324,8 @@ def markdown(r: dict) -> str:
     if s:
         out += ["", "## Skill listing", "",
                 f"- {s['skills']} skills take {s['listing_chars']:,} characters of the listing; the budget is "
-                f"{s['budget']:,} at this context size ({s['budget_1m']:,} at 1M), shared with built-in and plugin skills",
+                f"{s['budget']:,} at this context size ({s['budget_1m']:,} at 1M; {s['budget_share']:.1%} of the window), "
+                f"shared with built-in and plugin skills",
                 f"- Descriptions over {s['desc_target']} characters: {s['over_target']}"]
         out += [f"  - {d['skill']}: {d['chars']:,}" for d in s["longest"]]
     return "\n".join(out) + "\n"
@@ -335,13 +351,16 @@ def main(argv: list[str]) -> int:
                         help="skills folder whose descriptions are measured against the listing budget")
     parser.add_argument("--context", type=int, default=200_000, help="context window in tokens")
     parser.add_argument("--desc-target", type=int, default=200, help="description length to flag above")
+    parser.add_argument("--settings", default=str(Path.home() / ".claude" / "settings.json"),
+                        help="Claude Code settings file read for skillListingBudgetFraction")
     args = parser.parse_args(argv)
     since = since_from(args)
     projects = Path(args.projects)
     if not projects.is_dir():
         print(f"No transcripts folder at {projects}", file=sys.stderr)
         return 1
-    listing = skill_listing(Path(args.skills), args.context, args.desc_target, args.top)
+    listing = skill_listing(Path(args.skills), args.context, args.desc_target, args.top,
+                            listing_share(Path(args.settings)))
     r = report(collect(projects, since), since, args.top, listing)
     print(json.dumps(r, indent=2) if args.json else markdown(r), end="\n" if args.json else "")
     return 0
