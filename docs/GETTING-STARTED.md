@@ -35,7 +35,7 @@ Then open Claude Code inside one of your own repositories (`cd my-project && cla
    | What's wrong, in one line | Critical, High, Medium or Low | **Fixed** (with the commit), **Open** (why, and what decision it needs), or **Not a bug** (why) |
 
    Below the table, one line each on the tests, coverage and security checks. Anything Critical, High or Medium that's still open blocks the merge, and it tells you what it needs from you.
-5. **After the merge,** run `/manoj-skills:post-merge-sync <the PR number>`. It tidies up: the branch, the docs, and the counter that schedules a whole-codebase review every ten merges.
+5. **After the merge,** run `/manoj-skills:post-merge-sync <the PR number>`. It tidies up: the branch, the docs, and the counter that schedules a whole-codebase review after every ten merged PRs that change code.
 
 That's the loop most work goes through: change, PR, `pr-review`, merge, `post-merge-sync`.
 
