@@ -1,6 +1,6 @@
 # Skills and working rules
 
-A guided tour of this repository for someone meeting it for the first time: what the 34 skills are, how to install them, how they fit together, and the working rules they enforce.
+A guided tour of this repository for someone meeting it for the first time: what the 39 skills are, how to install them, how they fit together, and the working rules they enforce.
 
 - [Why this exists](#why-this-exists)
 - [Install](#install)
@@ -13,7 +13,7 @@ A guided tour of this repository for someone meeting it for the first time: what
 
 ## Why this exists
 
-This is a set of 34 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
+This is a set of 39 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
 
 The skills exist to make a few habits automatic, whoever (or whatever) writes the code:
 
@@ -97,6 +97,8 @@ Checks against named standards, each finding with `file:line` evidence, a severi
 | `digital-regulation-check` | GDPR, ePrivacy, the EU's DMA, DSA and AI Act, CCPA and similar laws: consent, cookies, user rights and automated decisions. |
 | `ada-compatibility` | Reviews and fixes web and mobile UIs to WCAG 2.2 AA, with axe tests in CI. Never accessibility overlays. |
 | `secret-history-scan` | Scans a repository's whole git history for committed secrets, prints them masked, and puts rotation before any history rewrite. |
+| `threat-model` | Models a design before code: trust boundaries, data flows, STRIDE and agent threats, each accepted risk written into the spec as a testable NFR. |
+| `service-auth` | Adds authentication for users (OIDC), between services (tokens or mTLS) and between agents (scoped A2A and MCP tokens), proved by tests that wrong callers are refused. |
 
 ### Code quality and performance
 
@@ -115,6 +117,8 @@ Improving a codebase rather than a single change, in small steps verified by the
 | `dynamodb-optimizer` | Reviews how code uses DynamoDB: scans that should be queries, unused indexes, hot keys, dropped batch items, TTL mistakes and capacity cost. |
 | `resiliency` | Adds timeouts on every outbound call, retries with backoff and jitter only when safe, and rate and concurrency limits. Owns the checklist the other skills cite. |
 | `microservices-refactor` | Finds service boundaries, says which to split now, later or never, and extracts one service per PR behind a flag. |
+| `observability` | Adds OpenTelemetry traces across HTTP, A2A and MCP hops, RED metrics, masked logs, and spans for model and tool calls, proved by a one-trace test. |
+| `e2e-harness` | Runs the whole system locally with AWS Emulator and a stubbed model, and tests user journeys across every service, with a CI smoke job. |
 
 ### Documentation
 
@@ -133,6 +137,7 @@ Improving a codebase rather than a single change, in small steps verified by the
 | `port-parity` | Keeps a port in step with its source: finds source changes since the last sync that alter the shared behaviour and ports them in a reviewed PR. |
 | `spec-author` | Writes and repairs specs with numbered, testable requirements, splits them into tasks, and checks the code against them. |
 | `emulator-fidelity` | Finds where a local cloud emulator differs from the real service, proves each difference against the provider's docs, and files one issue each, within a cap. |
+| `paper-to-prototype` | Turns an agent paper into a small Java prototype, reproduces one claim against a baseline, and records an adopt, adapt or skip call. |
 
 ### Maintenance
 
