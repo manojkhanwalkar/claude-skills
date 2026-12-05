@@ -2,7 +2,7 @@
 
 The review and audit skills share one contract, so a caller can run any of them the same way and merge what comes back without knowing each one's quirks. A skill that follows it says so near the top (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`) and then states only what is its own: what it detects, how it proves a finding, its severity examples, its report columns and any extra flags or return items.
 
-**Followers:** `perf-review`, `concurrency-audit`, `api-audit`, `design-patterns`, `java-modernizer`, `dynamodb-optimizer`, `ui-optimizer`, `documenter`, `resiliency` and `agent-evals` (code auditors; the last three build by default), `spec-author` in its `--check` mode, and `owasp-top10`, `owasp-llm-top10`, `compliance-check`, `digital-regulation-check` and `ada-compatibility` (report audits, which also follow **Report files**). The orchestrators that call them are `pr-review`, `deep-review`, `microservices-refactor`, `document`, `javatopython-converter` and `fix-ci`; **Who calls whom** lists every call.
+**Followers:** `perf-review`, `concurrency-audit`, `api-audit`, `design-patterns`, `java-modernizer`, `dynamodb-optimizer`, `ui-optimizer`, `documenter`, `resiliency`, `agent-evals`, `service-auth` and `observability` (code auditors; the last five build by default, after a report when run alone on a path), `spec-author` in its `--check` mode, and `owasp-top10`, `owasp-llm-top10`, `compliance-check`, `digital-regulation-check` and `ada-compatibility` (report audits, which also follow **Report files**), and `threat-model` (a design audit that writes spec NFRs). The orchestrators that call them are `pr-review`, `deep-review`, `microservices-refactor`, `document`, `javatopython-converter` and `fix-ci`; **Who calls whom** lists every call.
 
 A skill's own text wins where it says something different; this file fills in what it leaves out. The shared defaults (the 250-line threshold, 95% coverage, the PR policy) are in [CONVENTIONS.md](CONVENTIONS.md).
 
@@ -129,4 +129,8 @@ Under 250 lines, the self-review checks design, performance, concurrency and API
 | `agent-builder` | `owasp-llm-top10` (whole agent), `agent-evals`, `resiliency`'s checklist, `mcp-builder` for MCP tools | a recommendation in its report, not a call |
 | `agent-evals` | reads `spec-author`'s FR, NFR and BR ids (no call) | as its behaviour inventory, when the project has a spec |
 | `spec-author --check` | `test-gen` | a recommendation for the missing tests it lists |
+| `threat-model` | `spec-author` for its NFRs; `service-auth`, `resiliency`, `compliance-check`, `owasp-llm-top10`, `observability` as owner skills | NFRs through `spec-author`'s id rules; the owners are a recommendation in its report |
+| `service-auth` | `owasp-top10` on the changed files; `spec-author` to mark auth NFRs Mitigated | caller's branch; fixes its Critical, High and Medium rows before the PR |
+| `e2e-harness`, `observability` | each other: the local tracing backend in the stack, one trace per journey | when both are present; not a call |
+| `paper-to-prototype` | `spec-author --new`, `agent-builder`'s patterns, `agent-evals` | in the experiments repository, ships through `pr-review` |
 | `perf-review`, `owasp-top10`, `mcp-builder` | point to `dynamodb-optimizer`, `ui-optimizer`, `owasp-llm-top10`, `secret-history-scan`, `resiliency` | a recommendation in the report, not a call |
