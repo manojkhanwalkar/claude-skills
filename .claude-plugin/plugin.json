@@ -1,0 +1,25 @@
+{
+  "name": "manoj-agents",
+  "displayName": "Manoj Skills: agents",
+  "description": "LLM agents and MCP: build, evaluate, cost, MCP servers and UIs, paper prototypes. The agents part of manoj-skills; install the categories a project needs.",
+  "version": "1.11.0",
+  "author": {
+    "name": "Manoj Khanwalkar",
+    "url": "https://github.com/manojkhanwalkar"
+  },
+  "homepage": "https://github.com/manojkhanwalkar/claude-skills",
+  "repository": "https://github.com/manojkhanwalkar/claude-skills",
+  "license": "Apache-2.0",
+  "documentationUrl": "https://github.com/manojkhanwalkar/claude-skills#readme",
+  "supportUrl": "https://github.com/manojkhanwalkar/claude-skills/issues",
+  "privacyPolicyUrl": "https://github.com/manojkhanwalkar/claude-skills#privacy-and-data-handling",
+  "icon": "./.claude-plugin/icon.png",
+  "skills": [
+    "./agent-builder",
+    "./agent-evals",
+    "./mcp-builder",
+    "./mcp-apps-ui",
+    "./llm-cost-optimizer",
+    "./paper-to-prototype"
+  ]
+}
