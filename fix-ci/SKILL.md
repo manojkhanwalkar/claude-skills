@@ -17,7 +17,7 @@ A red check is information. The job is to find out what it says and fix that, no
 
 ## Rules that always apply
 
-- **Delegated fixes run on a smaller model:** an agent started to watch CI or fix a failure starts with `model: sonnet`, one agent per PR, and its own report is the only progress signal.
+- **Delegated fixes run on a smaller model:** an agent started to watch CI or fix a failure starts with `model: sonnet` at medium effort (a pure watcher on `haiku` at low effort), escalated to the strongest model only after two failed fixes, one agent per PR, and its own report is the only progress signal.
 
 **Never weaken a check.** None of these is a fix unless the user agrees to it for a stated reason:
 - skipping, deleting, disabling or marking as expected-failure a test that fails for a real reason;

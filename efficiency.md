@@ -1,6 +1,6 @@
 # Token efficiency
 
-Seventeen rules cut the tokens spent on each change without relaxing any safety gate. They come from one long session (2026-11-21) in which full local builds, long review reports and an agent per small PR used most of the budget. They live in the owner's global rules (`~/.claude/CLAUDE.md`, rules 3, 4, 5, 7, 8, 9 and 10; [CONVENTIONS.md](CONVENTIONS.md) has the defaults the skills use for everyone else), in the skills below, and in each repo's `.github/dependabot.yml`.
+Eighteen rules cut the tokens spent on each change without relaxing any safety gate. They come from one long session (2026-11-21) in which full local builds, long review reports and an agent per small PR used most of the budget. They live in the owner's global rules (`~/.claude/CLAUDE.md`, rules 3, 4, 5, 7, 8, 9 and 10; [CONVENTIONS.md](CONVENTIONS.md) has the defaults the skills use for everyone else), in the skills below, and in each repo's `.github/dependabot.yml`.
 
 ## The rules
 
@@ -14,7 +14,7 @@ Seventeen rules cut the tokens spent on each change without relaxing any safety 
 | 6 | No pr-walkthrough for small (under 250 changed lines), Dependabot or docs-only PRs | pr-review | It reads the whole diff and writes a long comment nobody needs on a version bump |
 | 7 | One progress signal per background job: the agent's report or a watcher, not both; milestones only (filed, merged, failed) | Rule 9 | Duplicate notifications each cost a reply |
 | 8 | Wait for CI with one background command that reports once, not repeated status checks | Rule 9; pr-review, fix-ci | Polling and logs added up across a dozen PRs |
-| 9 | Mechanical agents (Dependabot reviews, CI fixes, cleanup, watchers) and docs, packaging, licensing and config agents start with `model: sonnet` by default; only code and security reviews use the strongest | Rule 9; pr-review, pr-triage | Mechanical work doesn't need the strongest model |
+| 9 | Pick the cheapest model that does the job, by tier. **Haiku, low effort:** watchers, CI waits, cleanup, branch pruning, search. **Sonnet, medium effort (the default for every agent not listed under Opus):** implementation from a scoped brief, CI fixes, Dependabot reviews, tests (`test-gen`), docs, packaging and config, walkthroughs, and the quality audits that don't gate a merge (`design-patterns`, `perf-review`, `java-modernizer`, `ui-optimizer`, `dynamodb-optimizer`, `documenter`). **Opus, high effort:** the gating passes only: the independent review of a 250+ line PR, the security pass (`security-review`, `owasp-*`, `compliance-check`, `digital-regulation-check`), `concurrency-audit`, `api-audit`, and architecture or design decisions | Rule 9; [CONVENTIONS](CONVENTIONS.md), pr-review, deep-review, pr-triage, fix-ci | In 2026-11/12, 98% of agent tokens ran on the strongest model. About a third of that was building, docs and mechanical work |
 | 10 | Batch small housekeeping (docs and wording fixes) into one PR per repo | Rule 9 | Every PR has a fixed cost: CI, a findings table, a merge |
 | 11 | Read only what's needed: files over about 300 lines by range or after a grep; a long reference (a connector's guide such as the Docs `guide`, a skill's references) loaded once per session (see row 15); command output trimmed to its tail, docs by outline or changes since the last read | Rule 9 | Keeps large dumps out of context |
 | 12 | Start a fresh session for each major task; memory, PRs and docs carry the state | Rule 9 | A long session is compacted, and every later step re-reads a bigger context |
@@ -23,6 +23,7 @@ Seventeen rules cut the tokens spent on each change without relaxing any safety 
 | 15 | Load a long reference once, naming the Docs connector `guide`, and only the topics needed; docs-connector writes stay in the main session, so agents never load the guide | Rule 9; [post-merge-sync](post-merge-sync/SKILL.md), CONVENTIONS | The same session loaded the 46k-character Docs guide 16 times, about 750k characters |
 | 16 | Keep each skill description to 200 characters or less (trigger words, the main "Not for", the main Args; detail in the body) so Claude Code's skill listing fits its budget (about 1% of the context window, around 8,000 characters at 200k) | Rule 10 | 27 descriptions of about 1,000 characters each overflowed it, and seven skills showed with blank descriptions; at 34 skills the 300-character cap still took about 10,000 characters |
 | 17 | Web pages: fetch once per session with a focused question, keep the URL and the sentence you need, and reuse that instead of fetching again | Rule 9; [emulator-fidelity](emulator-fidelity/SKILL.md) | Web fetches returned about 2.5M characters in two weeks (2026-12 review) |
+| 18 | Escalate rather than start high: rerun a Sonnet or Haiku agent on Opus only after it fails twice (red CI or a Critical/High review finding) or when it says the task needs a design decision. Start the rerun's description with `Escalated:` so the usage report counts escalations; a rising count means a tier is set too low | Rule 9; [token-efficiency-review](token-efficiency-review/SKILL.md) | Cost goes down without guessing at effectiveness: escalations show where a cheaper model wasn't enough |
 
 Already in place before these: PRs under 250 changed lines get a self-review instead of a separate review agent (rule 3, [#27](https://github.com/manojkhanwalkar/claude-skills/pull/27)).
 
@@ -37,6 +38,7 @@ Already in place before these: PRs under 250 changed lines get a self-review ins
 | 2026-11-21 | First `token-efficiency-review` run: about 31% of tokens went to background agents, all on the strongest model; about 97% of input was cache re-reads. Rows 9 and 11 sharpened, row 13 added |
 | 2026-11-25 | Skills deep review (375M tokens in the session, 47% of them from 67 background agents): rows 14, 15 and 16 added, row 11 points to 15 |
 | 2026-12-05 | Second run: main-session tokens down about 30%, the largest agent down from about 110M to about 20M, polling down about 40%. Still high: background agents about 40% of tokens (98% of it on the strongest model), the Docs guide reloaded about 40 times, web fetches, rate-limit errors, and a skill listing over its budget. Rows 9, 14, 15 and 16 sharpened (descriptions now 200 characters), row 17 added |
+| 2026-12-05 | Model tiers: 98% of agent tokens were on the strongest model. Row 9 now sets a tier and effort for each kind of work, and row 18 adds escalation. The usage report shows agent tokens by model and counts escalations. Every gate keeps its model: PR reviews and security passes stay on Opus |
 
 ## What stays the same
 
@@ -46,4 +48,4 @@ None of these rules relaxes a gate; they only change how much work is spent reac
 - CI still runs the full test suite and the coverage gate on every PR; only local runs are narrowed.
 - The security checks still run whenever the diff can trigger them, and a security-looking finding is never waived by a self-review.
 - A grouped Dependabot PR with a major version, a breaking change in its notes, a failing check or a security advisory gets a full review, as before.
-- Code and security reviews keep the strongest model.
+- The gating passes keep the strongest model: the independent review of 250+ line PRs, the security pass, `concurrency-audit` and `api-audit`. Every change a cheaper model writes still goes through that review.

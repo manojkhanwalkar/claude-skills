@@ -271,6 +271,16 @@ def skill_listing(skills: Path, context: int, target: int, top: int,
     }
 
 
+def agent_models(agents: list[dict]) -> dict:
+    """Agent tokens per model, most first, with each model's share of all agent tokens."""
+    by_model = Counter()
+    for a in agents:
+        by_model[a["model"] or "unknown"] += a["in"] + a["out"]
+    total = sum(by_model.values())
+    return {m: {"tokens": n, "share": round(n / total, 3) if total else 0}
+            for m, n in by_model.most_common()}
+
+
 def report(stats: Stats, since: datetime, top: int, listing: dict | None = None) -> dict:
     agents = sorted(stats.agents.values(), key=lambda a: a["in"] + a["out"], reverse=True)
     agent_total = sum(a["in"] + a["out"] for a in agents)
@@ -285,6 +295,9 @@ def report(stats: Stats, since: datetime, top: int, listing: dict | None = None)
         "agent_tokens": agent_total,
         "agents": len(agents),
         "agent_share": round(agent_total / everything, 3) if everything else 0,
+        "agent_models": agent_models(agents),
+        # Agents rerun on a stronger model after a weaker one failed (their description starts "Escalated").
+        "escalations": sum(1 for a in agents if a["description"].lower().startswith("escalated")),
         "cache_reads": stats.main_cached + sum(a["cached"] for a in agents),
         "cache_writes": stats.main_written + sum(a["written"] for a in agents),
         "output_tokens": stats.main_out + sum(a["out"] for a in agents),
@@ -311,7 +324,9 @@ def markdown(r: dict) -> str:
            f"in {r['agents']} agents ({r['agent_share']:.0%} of all)",
            f"- Of all tokens: {r['cache_reads']:,} were cache reads (cheaper), {r['cache_writes']:,} cache writes "
            f"and {r['output_tokens']:,} output",
-           f"- Polling commands (sleeps, checks calls without --watch): {r['polling_commands']}", "",
+           f"- Polling commands (sleeps, checks calls without --watch): {r['polling_commands']}",
+           "- Agent tokens by model: " + (", ".join(f"{m} {v['share']:.0%}" for m, v in r["agent_models"].items())
+                                          or "none") + f"; escalated agents: {r['escalations']}", "",
            "## Agents that used the most", "", "| Agent | Tokens | Model |", "|---|---|---|"]
     out += [f"| {a['description']} | {a['tokens']:,} | {a['model']} |" for a in r["top_agents"]]
     out += ["", "## Tools by result size", "", "| Tool | Calls | Result characters |", "|---|---|---|"]

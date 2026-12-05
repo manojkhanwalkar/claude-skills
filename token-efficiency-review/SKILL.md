@@ -37,7 +37,8 @@ Read `efficiency.md` (`${CLAUDE_SKILL_DIR}/../efficiency.md`), the conventions i
 |---|---|
 | Cache reads are most of the tokens; compactions above 0 | Long sessions: E12 (fresh sessions), and reading less per turn (E11) |
 | Background agents take a large share; the top agents are reviews of small or version-only PRs | The review threshold's small-PR self-review and E4's Dependabot path not being used; E9's smaller model for mechanical agents |
-| A top agent ran on the strongest model for mechanical work | E9 (smaller models) |
+| A top agent ran on the strongest model for mechanical work; the strongest model's share of agent tokens (Agent tokens by model) is above about 50% | E9 tiers: which agents ran on Opus outside the gating passes? |
+| Escalated agents rising | E18: a tier is set too low for that kind of work; move it up one tier |
 | Many polling commands | E8 (one background wait) |
 | Bash results dominate; the largest results are builds or test runs | E1 (targeted tests), and trimming output (E11) |
 | Read, docs or web results dominate | E11 (read by range, outline or delta) |
