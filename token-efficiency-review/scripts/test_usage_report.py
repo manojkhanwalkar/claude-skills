@@ -197,6 +197,34 @@ class UsageReportTest(unittest.TestCase):
         self.assertIn("4 skills take 651 characters of the listing; the budget is 8,000", text)
         self.assertIn("  - big: 600", text)
         self.assertNotIn("## Skill listing", u.markdown(u.report(u.Stats(), self.since, 5)))
+        self.assertIn("(40,000 at 1M; 1.0% of the window)", text)
+
+    def test_listing_share_reads_the_settings_fraction(self):
+        settings = self.root / "settings.json"
+        self.assertEqual(0.01, u.listing_share(self.root / "missing.json"))
+        for raw, want in [('{"skillListingBudgetFraction": 0.02}', 0.02),
+                          ('{"skillListingBudgetFraction": 1}', 1.0),
+                          ('{}', 0.01),
+                          ('{"skillListingBudgetFraction": 0}', 0.01),
+                          ('{"skillListingBudgetFraction": 1.5}', 0.01),
+                          ('{"skillListingBudgetFraction": true}', 0.01),
+                          ('{"skillListingBudgetFraction": "0.02"}', 0.01),
+                          ('[1, 2]', 0.01),
+                          ('not json', 0.01)]:
+            settings.write_text(raw)
+            self.assertEqual(want, u.listing_share(settings), raw)
+        s = u.skill_listing(self.skills, 200_000, 400, 10, 0.02)
+        self.assertEqual((16000, 80000), (s["budget"], s["budget_1m"]))
+
+    def test_main_uses_the_settings_fraction(self):
+        settings = self.root / "settings.json"
+        settings.write_text('{"skillListingBudgetFraction": 0.02}')
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(0, u.main(["--projects", str(self.root), "--since", "2026-11-11", "--json",
+                                        "--skills", str(self.skills), "--settings", str(settings)]))
+        listing = json.loads(out.getvalue())["skill_listing"]
+        self.assertEqual((0.02, 16000), (listing["budget_share"], listing["budget"]))
 
     def test_no_skills_line(self):
         self.assertIn("- none", u.markdown(u.report(u.Stats(), self.since, 5)))
