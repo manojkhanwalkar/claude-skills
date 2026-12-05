@@ -10,14 +10,14 @@ Finds security risks in a **design**, before the code exists, and turns each acc
 
 The gaps that cost the most to fix (no user authentication, no service-to-service authentication, plaintext traffic between services) are design gaps. Code audits find them only after the code is written around them; a threat model finds them while they are still a line in a spec.
 
-It follows the audit contract (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`) for ground rules, severity and report files. It writes a document and spec items, not code. Branch prefix: `threat-model/`.
+It follows the audit contract (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`) for ground rules and severity, and its **Report files** rules for where the threat table goes (Phase 5): a table of Open threats maps exploitable weaknesses. It writes a document and spec items, not code. Branch prefix: `threat-model/`.
 
 ## Arguments
 
 - A spec path, doc link or system diagram → the design to model (default: the spec and diagram named in the project memory or `CLAUDE.md`; none found → ask).
 - `--update` → re-run against a changed spec or design and touch only the threats whose elements or flows changed; keep every threat id.
 - `--diff [base]` → the design changes implied by a code diff (new services, endpoints, queues, external calls, data stores, model or tool calls); `--update` on those elements only.
-- `--out FILE` → where the model goes (default `docs/threat-model.md`).
+- `--out FILE` → where the threat table goes (default: Phase 5's path for the repository's visibility).
 
 ## Phase 1 – Model the system
 
@@ -52,16 +52,24 @@ For **agents and LLM features**, also check:
 - a user's token passed through to a tool or downstream agent instead of a scoped one;
 - runaway cost (unbounded loops, retries, or context growth).
 
-Drop threats the design already mitigates, recording the control that does it.
+Keep threats the design already mitigates as **Mitigated** rows naming the control, so removing that control later reopens them.
 
 ## Phase 3 – Rate and assign
 
-Rate each threat by **likelihood** (low, medium, high: who can reach it, how hard it is) and **impact** (low, medium, high: what it exposes or breaks), and map the pair to the contract's severity (high × high = Critical; a high in either with medium in the other = High; medium × medium = Medium; the rest Low).
+Rate each threat by **likelihood** (low, medium, high: who can reach it, how hard it is) and **impact** (low, medium, high: what it exposes or breaks), and map the pair to the contract's severity:
+
+| Impact \ Likelihood | High | Medium | Low |
+|---|---|---|---|
+| **High** | Critical | High | Medium |
+| **Medium** | High | Medium | Low |
+| **Low** | Medium | Low | Low |
+
+Impact sets a floor: a threat whose impact the contract's scale calls Critical on its own (data exposed across users or tenants, money lost, code run by an attacker) is at least **High** whatever its likelihood.
 
 Give each threat:
 - a **mitigation** that a test can prove (not "be careful");
 - an **owner skill** that will build or check it: `service-auth` (authentication and authorization), `resiliency` (limits, timeouts), `compliance-check` (PII, PCI, audit trails), `owasp-llm-top10` (agent risks), `observability` (audit and tracing), or plain code;
-- a status: Open, Accepted (the user accepts the risk, with a reason), Mitigated (with where).
+- a status: Open, Accepted (the user accepts the risk, with a reason), Mitigated (the control or test that does it), or Retired (its element or flow no longer exists).
 
 Only the user accepts a risk. A Critical, High or Medium threat stays Open until it has a mitigation or the user's acceptance.
 
@@ -71,7 +79,12 @@ For each threat that needs a mitigation, write a numbered NFR with a Given/When/
 
 ## Phase 5 – Report
 
-Write the model (`--out`, default `docs/threat-model.md`) with `Commit:` and the date at the top:
+Decide where the threat table goes first, as the contract's **Report files** say (`gh repo view --json visibility`; a failure, a fork or another host counts as public):
+
+- **Private:** `docs/threat-model.md`, committed in the PR.
+- **Public or unknown:** the full table outside the tree, at `~/.claude/security-reports/<repo>/THREAT-MODEL.md`. Commit only `docs/threat-model.md` with the diagram and the Mitigated and Retired rows, plus the NFRs, worded as requirements ("calls to the ledger service carry a service token"), never as a description of a current gap. Open and Accepted threats never go in a public commit, PR text or issue.
+
+Write it with `Commit:` and the date at the top:
 
 1. A data-flow diagram in Mermaid: elements, flows labelled with protocol and data, trust boundaries as subgraphs.
 2. The threat table: ID (`TM-<n>`, never reused), element or flow, STRIDE letter or agent category, likelihood, impact, severity, mitigation, owner skill, NFR id, status.
@@ -79,6 +92,6 @@ Write the model (`--out`, default `docs/threat-model.md`) with `Commit:` and the
 
 `--update` keeps every existing row and id, marks removed elements' threats Retired, and adds new ones after the last id.
 
-Run alone, ship the model and the spec changes as a PR through `pr-review`. Then recommend the owner skills in order of severity.
+Run alone, ship the committed part and the spec changes as a PR through `pr-review`. Then recommend the owner skills in order of severity.
 
 **Not for:** auditing existing code (`owasp-top10`, `owasp-llm-top10`), or legal and regulatory review (`digital-regulation-check`).

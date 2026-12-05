@@ -157,10 +157,12 @@ The plugin holds only skills, which load in chat, Cowork and Claude Code [platfo
 | spec-author | A spec file or Claude Doc; `--check` and repository specs need `git` and a checkout | Yes | Partly: write and lint a spec in a doc or folder | Partly: write and lint a pasted or doc spec |
 | secret-history-scan | Full git history, bundled script | Yes | No | No |
 | emulator-fidelity | Runs the emulator locally, `gh issue create` | Yes | No | No |
+| e2e-harness | Docker Compose, the AWS Emulator package, build tools | Yes | No | No |
 | token-efficiency-review | Claude Code's local transcripts | Yes | No | No |
 | owasp-top10, owasp-llm-top10, compliance-check, digital-regulation-check, ada-compatibility | Project files; bundled scanners need Python | Yes | Partly: report on a project folder, no PR steps | Partly: review pasted or uploaded code |
 | design-patterns, perf-review, dynamodb-optimizer, resiliency, microservices-refactor | Project files | Yes | Partly | Partly |
-| test-gen, documenter, document, mcp-builder, agent-builder, agent-evals | Project files, build tools | Yes | Partly | Partly: advice and drafts only |
+| test-gen, documenter, document, mcp-builder, agent-builder, agent-evals, service-auth, observability, paper-to-prototype | Project files, build tools | Yes | Partly | Partly: advice and drafts only |
+| threat-model | A spec or design doc; `git` for the PR | Yes | Partly: model a design in a doc or folder | Partly: model a pasted or doc design |
 
 **Verdict:** submit the whole plugin, not a separate Claude Code-only one. Every skill works in Claude Code, and none breaks anything elsewhere: on claude.ai and Cowork the review and audit skills can still report on code they are given, and the rest say what they need. A split would mean two listings and two names to keep in step. The description says so up front ("Built for Claude Code; most need git, gh and a shell"), and the README repeats it, so a reviewer or a chat user isn't surprised.
 

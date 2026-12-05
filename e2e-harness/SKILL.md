@@ -28,7 +28,12 @@ For each service: how it builds (Dockerfile, Jib, buildpack), its port, health e
 Write `compose.e2e.yml`:
 
 - every service built from the repository, with its environment from a committed `.env.e2e` holding **test-only values**;
-- **AWS Emulator** for the AWS services the code uses, with clients pointed at it through endpoint overrides from the environment (never code that only exists for tests); run it as `emulator-fidelity` describes (pinned version, `127.0.0.1`, a private data folder);
+- **AWS Emulator** for the AWS services the code uses, with clients pointed at it through endpoint overrides from the environment (never code that only exists for tests). It ships as a signed rpm or deb, not an image, so:
+  - fetch the package and its signature and verify them exactly as `emulator-fidelity` Phase 1 does (a failed check stops the run), and **pin a version** for the stack (`versions.json`), raised on purpose rather than always the newest;
+  - build a small image that extracts it (no install), runs `aws-emulator -p <port> -t off`, and binds `0.0.0.0` inside the container so other services can reach it; publish the port to the host only on `127.0.0.1`;
+  - point services at the service name (`AWS_ENDPOINT_URL=https://aws-emulator:<port>`), never `127.0.0.1`, which is each container's own loopback;
+  - share the emulator's per-run `ca.pem` and `emulator_credentials` through a volume: mount the CA and trust it in each service (`AWS_CA_BUNDLE`, or the JVM truststore), and read the keys from that file at start, never committed;
+  - the CI job repeats the same fetch, verification and build steps;
 - other dependencies (a database, a broker, an identity provider stub) as pinned images, by digest;
 - health checks and `depends_on: condition: service_healthy` for start order;
 - a seed step (a one-shot container or init script) that creates tables, buckets and synthetic records.
@@ -61,6 +66,6 @@ When `observability` is in place, each journey test also checks that one trace i
 
 ## Phase 7 – Report
 
-Write `docs/e2e.md`: how to start the stack, run one journey, see the logs and traces, and reset the data. Run every journey twice from a fresh stack to catch order dependence. Ship as a PR through `pr-review`, listing journeys built, journeys left out and why, and the smoke job's run time.
+Write `docs/e2e.md`: how to start the stack, run one journey, see the logs and traces, and reset the data. Run the journeys once in a shuffled (or reversed) order on a fresh stack to catch order dependence, then once more on the same stack to catch data collisions between runs. Ship as a PR through `pr-review`, listing journeys built, journeys left out and why, and the smoke job's run time.
 
 **Not for:** unit-test coverage (`test-gen`), an agent's answer quality (`agent-evals`), load testing (`perf-review`), or finding where AWS Emulator differs from AWS (`emulator-fidelity`).

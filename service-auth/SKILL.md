@@ -37,7 +37,7 @@ Ask the user before choosing an identity provider, a token issuer or a certifica
 
 - **Tokens** (default): OAuth2 client credentials, one client per calling service, tokens checked for `iss`, `aud` (the callee, never a shared audience) and scope on every call; tokens cached until shortly before `exp`.
 - **mTLS** (`--mtls`): a private CA, one certificate per service, the callee checks the client certificate's identity against an allow list; rotation before expiry.
-- TLS on every hop between services, including inside the cluster or Compose network. A plaintext hop is a finding even when the network is "private".
+- TLS on every hop between services, including inside the cluster or a deployed Compose network. A plaintext hop is a finding even when the network is "private". Local test-only stacks (`compose.e2e.yml`, `compose.observability.yml`) are exempt; the production hop is what counts.
 
 ## Phase 4 – Agents (`--agents`)
 
@@ -50,7 +50,7 @@ Ask the user before choosing an identity provider, a token issuer or a certifica
 
 - **JWT:** pin the algorithm (refuse `none` and HS/RS confusion); check `exp`, `nbf`, `iss` and `aud` with a small clock skew; keys published through JWKS and rotated, with the old key accepted only until its tokens expire.
 - **Client secrets and API keys:** stored hashed (a slow hash, or HMAC with a server key for high-entropy keys), compared in constant time, shown once at creation, revocable.
-- **Webhooks:** HMAC-SHA256 over the timestamp and raw body, a timestamp window (five minutes) and a seen-id store to refuse replays; the receiver verifies before parsing.
+- **Webhooks:** HMAC-SHA256 over the timestamp and raw body, compared in constant time; a timestamp window (five minutes); and delivery ids kept for the window plus clock skew in a store shared by every instance and expiring entries by TTL (bounded memory), to refuse replays. The receiver verifies before parsing.
 - Secrets come from the environment or a secret store, never the repository.
 
 ## Phase 6 – Tests
@@ -67,9 +67,9 @@ Plus one test per endpoint that the right caller still succeeds. Use the real se
 ## Phase 7 – Verify and report
 
 1. Build and run the touched modules' tests; CI runs the full suite.
-2. Run `owasp-top10` scoped to the changed files and fix its Critical, High and Medium findings.
+2. Run `security-review` on the diff, plus `owasp-llm-top10 --diff` when A2A or MCP auth changed, and fix their Critical, High and Medium findings (`owasp-top10` has no diff mode).
 3. Write `docs/auth.md`: the authentication matrix (caller, callee, mechanism, audience, scopes), key and secret rotation steps, and how to get a token locally.
-4. Update the spec's auth NFRs through `spec-author` (status Mitigated, with the tests that prove it).
+4. Add the ids of the tests that prove each auth NFR to its entry through `spec-author`; its status stays what the user set. When `docs/threat-model.md` exists, mark the matching threat rows Mitigated with those tests.
 
 Ship one PR per layer through `pr-review`, each with the contract's findings table for what was found and fixed.
 

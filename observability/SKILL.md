@@ -26,10 +26,10 @@ List each service: its entry points, its outbound clients (HTTP, gRPC, A2A, MCP,
 
 ## Phase 2 – Traces
 
-- **Java:** the OpenTelemetry Java agent, or Micrometer Tracing with the OTLP exporter in Spring Boot. Pick the one the project already leans toward; otherwise the Spring Boot starter for Spring, the agent elsewhere.
-- One `service.name` per deployable module, set from configuration, plus `service.version` and `deployment.environment`.
-- **Propagation:** W3C `traceparent` and `tracestate` on every outbound HTTP client (including clients built by hand, which auto-instrumentation can miss), on A2A messages and on MCP requests (the HTTP headers for Streamable HTTP; `_meta` for stdio). Queue producers put the context in message headers and consumers continue it (a link, not a parent, for batch consumers).
-- Sampling: parent-based, with a ratio from configuration (100% locally, lower in production); errors kept.
+- **Java:** the OpenTelemetry Java agent, or Micrometer Tracing with the OTLP exporter in Spring Boot. Pick the one the project already leans toward; otherwise the Spring Boot starter for Spring, the agent elsewhere. With Micrometer, Boot reads the exporter endpoint from `management.otlp.*` properties (set them from the environment), and HTTP metrics keep Micrometer's names (`http.server.requests`) unless the OpenTelemetry semantic-convention observation conventions are configured: check the Boot version's docs and record which names the dashboards use.
+- One `service.name` per deployable module, set from configuration, plus `service.version` and `deployment.environment.name` (the older `deployment.environment` is deprecated).
+- **Propagation:** W3C `traceparent` and `tracestate` on every outbound HTTP client (including clients built by hand, which auto-instrumentation can miss), on A2A messages, and on MCP messages in `params._meta` (`traceparent`, `tracestate`, `baggage`, unprefixed, as the OpenTelemetry MCP conventions say) on every transport, plus the HTTP headers on Streamable HTTP; headers alone miss requests sent inside the stream. Queue producers put the context in message headers and consumers continue it (a link, not a parent, for batch consumers).
+- Sampling: parent-based, with a ratio from configuration (100% locally, lower in production). A head sampler decides before the outcome is known, so keeping every error trace needs tail sampling in an OpenTelemetry Collector (`tail_sampling` with a `status_code` policy); say which one is in place, and never claim errors are kept without it.
 - The exporter endpoint comes from `OTEL_EXPORTER_OTLP_ENDPOINT`; export failures never fail a request, and the exporter has a timeout and a bounded queue.
 
 ## Phase 3 – Metrics
