@@ -138,7 +138,7 @@ class PathsAndCliTest(unittest.TestCase):
         self.assertIn((os.path.join("src", "index.html"), "script-blocking"), got)
         self.assertIn((os.path.join("src", "hero.png"), "image-heavy"), got)
         self.assertIn((os.path.join("src", "hero.png"), "image-dimensions"), got)
-        self.assertFalse(any("__tests__" in p or "node_modules" in p or "pipe" in p for p, _ in got))
+        self.assertFalse(any("__tests__" in p or "node_modules" in p or "pipe" in p or "link" in p for p, _ in got))
 
     def test_single_file_and_missing_file(self):
         self.assertEqual([h.kind for h in u.scan_paths(["src/index.html"])], ["script-blocking"])

@@ -215,14 +215,15 @@ def walk(paths: list[str]) -> Iterator[str]:
 
 
 def scan_paths(paths: list[str], max_kib: int = 200, max_svg_kib: int = 50, max_px: int = 2560) -> list[Hit]:
-    """Scan files and directory trees, skipping tests, vendor and build output and anything not a regular file."""
+    """Scan files and directory trees, skipping tests, vendor and build output and anything not a regular
+    file: symlinks too, so a link can't make the scan read (and print from) a file outside the tree."""
     hits: list[Hit] = []
     for path in walk(paths):
         rel = os.path.relpath(path)
         if is_test(rel):
             continue
         try:
-            st = os.stat(path)
+            st = os.lstat(path)
         except OSError:
             continue
         if not stat.S_ISREG(st.st_mode):

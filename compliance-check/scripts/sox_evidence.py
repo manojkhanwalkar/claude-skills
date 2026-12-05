@@ -21,13 +21,15 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
 import urllib.parse
 
-REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+# OWNER/NAME; "." and ".." are refused as either part, since the name becomes an API path and a folder.
+REPO_RE = re.compile(r"(?!\.\.?/)[A-Za-z0-9_.-]+/(?!\.\.?$)[A-Za-z0-9_.-]+")
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 LABEL_RE = re.compile(r"[\w .:/-]{1,50}")
 GH_TIMEOUT_S = 60
@@ -490,20 +492,30 @@ def render_summary(pack: Pack, repo: str, since: str, until: str, generated: str
     return "\n".join(lines)
 
 
+def write_private(path: pathlib.Path, text: str) -> None:
+    """Write UTF-8 text readable by the owner only (0600), also when the file already existed."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        handle.write(text)
+
+
 def write_pack(pack: Pack, out: pathlib.Path, summary: str) -> list[pathlib.Path]:
-    """Write one JSON file per area, exceptions.json and summary.md into `out` (created if needed), then
-    MANIFEST.sha256 over them; returns the files the manifest covers."""
-    out.mkdir(parents=True, exist_ok=True)
+    """Write one JSON file per area, exceptions.json and summary.md into `out` (created owner-only if
+    needed: the pack names people and maps control gaps), then MANIFEST.sha256 over them; every file is
+    0600. Returns the files the manifest covers."""
+    out.mkdir(parents=True, exist_ok=True, mode=0o700)
     files = []
     for area, data in sorted(pack.evidence.items()):
         path = out / f"{area}.json"
-        path.write_text(json.dumps(data, indent=1, sort_keys=True, default=str) + "\n")
+        write_private(path, json.dumps(data, indent=1, sort_keys=True, default=str) + "\n")
         files.append(path)
-    (out / "exceptions.json").write_text(json.dumps(pack.exceptions, indent=1) + "\n")
-    (out / "summary.md").write_text(summary)
+    write_private(out / "exceptions.json", json.dumps(pack.exceptions, indent=1) + "\n")
+    write_private(out / "summary.md", summary)
     files += [out / "exceptions.json", out / "summary.md"]
     manifest = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
-    (out / "MANIFEST.sha256").write_text(manifest)
+    write_private(out / "MANIFEST.sha256", manifest)
     return files
 
 
@@ -560,6 +572,9 @@ def main(argv: list[str] | None = None, gh: Gh | None = None, today: dt.date | N
         repo = args.repo or gh.cli(["repo", "view", "--json", "nameWithOwner"])["nameWithOwner"]
     except (GhError, KeyError, TypeError) as exc:
         print(f"sox_evidence: cannot find the repository with gh ({exc})", file=sys.stderr)
+        return 2
+    if not isinstance(repo, str) or not REPO_RE.fullmatch(repo):
+        print("sox_evidence: gh named a repository that is not OWNER/NAME", file=sys.stderr)
         return 2
     today = today or dt.date.today()
     try:

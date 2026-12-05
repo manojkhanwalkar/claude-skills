@@ -41,7 +41,7 @@ For each repository:
    if out=$(gh api 'repos/<r>/dependabot/alerts?state=open&per_page=100' --paginate --slurp 2>/dev/null); then
      printf '%s' "$out" | jq 'add // [] | map({severity: .security_advisory.severity, package: .dependency.package.name, ghsa: .security_advisory.ghsa_id})'
    else echo "dependabot alerts: off or not visible"; fi
-   if out=$(gh api 'repos/<r>/secret-scanning/alerts?state=open&per_page=100' --paginate --slurp 2>/dev/null); then
+   if out=$(gh api 'repos/<r>/secret-scanning/alerts?state=open&hide_secret=true&per_page=100' --paginate --slurp 2>/dev/null); then
      printf '%s' "$out" | jq 'add // [] | length'
    else echo "secret scanning: off or not visible"; fi
    ```
