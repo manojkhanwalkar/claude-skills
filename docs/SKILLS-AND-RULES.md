@@ -11,7 +11,7 @@ A guided tour of this repository for someone meeting it for the first time: what
 
 ## Why this exists
 
-This is a set of 31 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
+This is a set of 32 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
 
 The skills exist to make a few habits automatic, whoever (or whatever) writes the code:
 
@@ -124,6 +124,7 @@ Improving a codebase rather than a single change, in small steps verified by the
 
 | Skill | What it does |
 |---|---|
+| `agent-builder` | Builds an A2A agent in Java: agent card, server and client, a LangGraph4j graph, a guarded model call with a fallback, and contract tests through the real SDK clients. |
 | `mcp-builder` | Builds an MCP server, client or both, with an end-to-end test and a README. Java with Spring AI by default; Python and TypeScript too. |
 | `javatopython-converter` | Ports a Java project to behaviour-equivalent Python in a new repository, with golden-file parity tests, a 95% coverage gate and every PR reviewed. |
 | `port-parity` | Keeps a port in step with its source: finds source changes since the last sync that alter the shared behaviour and ports them in a reviewed PR. |
