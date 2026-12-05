@@ -1,6 +1,6 @@
 # Token efficiency
 
-Eighteen rules cut the tokens spent on each change without relaxing any safety gate. They come from one long session (2026-11-21) in which full local builds, long review reports and an agent per small PR used most of the budget. They live in the owner's global rules (`~/.claude/CLAUDE.md`, rules 3, 4, 5, 7, 8, 9 and 10; [CONVENTIONS.md](CONVENTIONS.md) has the defaults the skills use for everyone else), in the skills below, and in each repo's `.github/dependabot.yml`.
+Nineteen rules cut the tokens spent on each change without relaxing any safety gate. They come from one long session (2026-11-21) in which full local builds, long review reports and an agent per small PR used most of the budget. They live in the owner's global rules (`~/.claude/CLAUDE.md`, rules 3, 4, 5, 7, 8, 9 and 10; [CONVENTIONS.md](CONVENTIONS.md) has the defaults the skills use for everyone else), in the skills below, and in each repo's `.github/dependabot.yml`.
 
 ## The rules
 
@@ -24,6 +24,7 @@ Eighteen rules cut the tokens spent on each change without relaxing any safety g
 | 16 | Keep each skill description to 200 characters or less (trigger words, the main "Not for", the main Args; detail in the body) so Claude Code's skill listing fits its budget (about 1% of the context window, around 8,000 characters at 200k) | Rule 10 | 27 descriptions of about 1,000 characters each overflowed it, and seven skills showed with blank descriptions; at 34 skills the 300-character cap still took about 10,000 characters |
 | 17 | Web pages: fetch once per session with a focused question, keep the URL and the sentence you need, and reuse that instead of fetching again | Rule 9; [emulator-fidelity](emulator-fidelity/SKILL.md) | Web fetches returned about 2.5M characters in two weeks (2026-12 review) |
 | 18 | Escalate rather than start high: rerun a Sonnet or Haiku agent on Opus only after it fails twice (red CI or a Critical/High review finding) or when it says the task needs a design decision. Start the rerun's description with `Escalated:` so the usage report counts escalations; a rising count means a tier is set too low | Rule 9; [token-efficiency-review](token-efficiency-review/SKILL.md) | Cost goes down without guessing at effectiveness: escalations show where a cheaper model wasn't enough |
+| 19 | Run routine main sessions on Sonnet (`/model sonnet`, or `"model": "sonnet"` in `~/.claude/settings.json`): building, fixes, docs, triage, merges. Switch to Opus (`/model opus`) for design work and whole-codebase reviews. A gating pass started from a Sonnet session (a small PR's self-review and security checks) runs in one subagent on the strongest model at high effort | Rule 9; [pr-review](pr-review/SKILL.md) | The main conversation used about 60% of all tokens in 2026-11/12, all of it on the strongest model |
 
 Already in place before these: PRs under 250 changed lines get a self-review instead of a separate review agent (rule 3, [#27](https://github.com/manojkhanwalkar/claude-skills/pull/27)).
 
@@ -39,6 +40,7 @@ Already in place before these: PRs under 250 changed lines get a self-review ins
 | 2026-11-25 | Skills deep review (375M tokens in the session, 47% of them from 67 background agents): rows 14, 15 and 16 added, row 11 points to 15 |
 | 2026-12-05 | Second run: main-session tokens down about 30%, the largest agent down from about 110M to about 20M, polling down about 40%. Still high: background agents about 40% of tokens (98% of it on the strongest model), the Docs guide reloaded about 40 times, web fetches, rate-limit errors, and a skill listing over its budget. Rows 9, 14, 15 and 16 sharpened (descriptions now 200 characters), row 17 added |
 | 2026-12-05 | Model tiers: 98% of agent tokens were on the strongest model. Row 9 now sets a tier and effort for each kind of work, and row 18 adds escalation. The usage report shows agent tokens by model and counts escalations. Every gate keeps its model: PR reviews and security passes stay on Opus |
+| 2026-12-05 | Row 19: routine main sessions on Sonnet. A small PR's self-review and security checks run in an Opus subagent when the session is on Sonnet |
 
 ## What stays the same
 
