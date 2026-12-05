@@ -46,7 +46,7 @@ The contract's modes, plus:
 
 ## Phase 1 – Inventory the behaviours
 
-List what the agent is supposed to do, with where each item comes from (spec FR or acceptance criterion, agent card skill, README, design doc, code):
+List what the agent is supposed to do, with where each item comes from (spec FR or acceptance criterion, agent card skill, README, design doc, code). When the project has a spec in `spec-author`'s format, its FR, NFR and BR ids are the behaviour ids, and its acceptance criteria are the expected outcomes:
 
 1. **Skills and intents**: each thing a caller can ask (the agent card's skills; the graph's routes).
 2. **Tools**: each tool, when it should be called, with which arguments, and when it must not be.

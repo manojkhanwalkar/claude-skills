@@ -1,6 +1,6 @@
 # Skills and working rules
 
-A guided tour of this repository for someone meeting it for the first time: what the 33 skills are, how to install them, how they fit together, and the working rules they enforce.
+A guided tour of this repository for someone meeting it for the first time: what the 34 skills are, how to install them, how they fit together, and the working rules they enforce.
 
 - [Why this exists](#why-this-exists)
 - [Install](#install)
@@ -11,7 +11,7 @@ A guided tour of this repository for someone meeting it for the first time: what
 
 ## Why this exists
 
-This is a set of 33 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
+This is a set of 34 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
 
 The skills exist to make a few habits automatic, whoever (or whatever) writes the code:
 
@@ -129,6 +129,7 @@ Improving a codebase rather than a single change, in small steps verified by the
 | `mcp-builder` | Builds an MCP server, client or both, with an end-to-end test and a README. Java with Spring AI by default; Python and TypeScript too. |
 | `javatopython-converter` | Ports a Java project to behaviour-equivalent Python in a new repository, with golden-file parity tests, a 95% coverage gate and every PR reviewed. |
 | `port-parity` | Keeps a port in step with its source: finds source changes since the last sync that alter the shared behaviour and ports them in a reviewed PR. |
+| `spec-author` | Writes and repairs specs with numbered, testable requirements, splits them into tasks, and checks the code against them. |
 | `emulator-fidelity` | Finds where a local cloud emulator differs from the real service, proves each difference against the provider's docs, and files one issue each, within a cap. |
 
 ### Maintenance
