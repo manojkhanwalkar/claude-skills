@@ -121,7 +121,7 @@ Coverage: the project's gate, or 95% line coverage in a new project (JaCoCo). Un
 
 ## Finish
 
-Ship it the way the user's and the repository's rules say: a branch from the up-to-date default branch, a commit, a PR, and `pr-review`. Agent code always triggers `owasp-llm-top10 --diff` in its security pass. Hand the finished agent to `owasp-llm-top10` for a whole-agent audit once it is merged, and to `agent-evals` (a planned skill; when installed) for behaviour tests: golden conversations, tool-call checks and an eval gate in CI. If the repository has CI, add the new modules to it; a new repository gets CI with build, tests and the coverage gate, plus the GitHub security and Dependabot setup the user's rules list.
+Ship it the way the user's and the repository's rules say: a branch from the up-to-date default branch, a commit, a PR, and `pr-review`. Agent code always triggers `owasp-llm-top10 --diff` in its security pass. Hand the finished agent to `owasp-llm-top10` for a whole-agent audit once it is merged, and to `agent-evals` for behaviour tests: golden conversations, tool-call checks and an eval gate in CI. If the repository has CI, add the new modules to it; a new repository gets CI with build, tests and the coverage gate, plus the GitHub security and Dependabot setup the user's rules list.
 
 Report: what was created (paths), the versions chosen and how they were checked, the exact verification run and its results, the PR, and any limitation (no streaming, auth deferred, and where that is tracked).
 

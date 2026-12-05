@@ -1,6 +1,6 @@
 # Skills and working rules
 
-A guided tour of this repository for someone meeting it for the first time: what the 32 skills are, how to install them, how they fit together, and the working rules they enforce.
+A guided tour of this repository for someone meeting it for the first time: what the 33 skills are, how to install them, how they fit together, and the working rules they enforce.
 
 - [Why this exists](#why-this-exists)
 - [Install](#install)
@@ -11,7 +11,7 @@ A guided tour of this repository for someone meeting it for the first time: what
 
 ## Why this exists
 
-This is a set of 32 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
+This is a set of 33 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
 
 The skills exist to make a few habits automatic, whoever (or whatever) writes the code:
 
@@ -105,6 +105,7 @@ Improving a codebase rather than a single change, in small steps verified by the
 | `deep-review` | Reviews an entire codebase for bugs, concurrency, performance, UI loading, APIs, Java modernization, duplication, readability, security and resilience, and fixes what it proves. Ships as its own PR. |
 | `design-patterns` | Finds design smells (type switches, god classes, hard-wired dependencies) and fixes each with the simplest design that removes it, which is sometimes "no pattern needed". |
 | `perf-review` | Finds hot paths first, then N+1 calls, scans, unbounded memory and blocking calls, with a cost estimate for each and a benchmark or load test as proof. |
+| `agent-evals` | Tests an agent's behaviour with golden cases: facts, decisions, tool calls, stability across runs, and cost and latency budgets, gated in CI. |
 | `concurrency-audit` | Finds data races, check-then-act, deadlocks, lost interrupts, leaked executors and virtual-thread pitfalls, proves each with a stress test, and fixes it with the simplest correct construct. |
 | `api-audit` | Checks REST/JSON APIs: methods and status codes, RFC 9457 errors, validation, pagination, compatibility, idempotency, ETags and object-level authorization; fixes what doesn't break clients. |
 | `java-modernizer` | Moves Java code to the features of the JDK it builds for (records, pattern matching, text blocks, `java.time`) and off deprecated APIs; plans JDK upgrades. |

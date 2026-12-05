@@ -2,7 +2,7 @@
 
 The review and audit skills share one contract, so a caller can run any of them the same way and merge what comes back without knowing each one's quirks. A skill that follows it says so near the top (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`) and then states only what is its own: what it detects, how it proves a finding, its severity examples, its report columns and any extra flags or return items.
 
-**Followers:** `perf-review`, `concurrency-audit`, `api-audit`, `design-patterns`, `java-modernizer`, `dynamodb-optimizer`, `ui-optimizer`, `documenter` and `resiliency` (code auditors), and `owasp-top10`, `owasp-llm-top10`, `compliance-check`, `digital-regulation-check` and `ada-compatibility` (report audits, which also follow **Report files**). The orchestrators that call them are `pr-review`, `deep-review`, `microservices-refactor`, `document`, `javatopython-converter` and `fix-ci`; **Who calls whom** lists every call.
+**Followers:** `perf-review`, `concurrency-audit`, `api-audit`, `design-patterns`, `java-modernizer`, `dynamodb-optimizer`, `ui-optimizer`, `documenter`, `resiliency` and `agent-evals` (code auditors; the last three build by default), and `owasp-top10`, `owasp-llm-top10`, `compliance-check`, `digital-regulation-check` and `ada-compatibility` (report audits, which also follow **Report files**). The orchestrators that call them are `pr-review`, `deep-review`, `microservices-refactor`, `document`, `javatopython-converter` and `fix-ci`; **Who calls whom** lists every call.
 
 A skill's own text wins where it says something different; this file fills in what it leaves out. The shared defaults (the 250-line threshold, 95% coverage, the PR policy) are in [CONVENTIONS.md](CONVENTIONS.md).
 
@@ -14,7 +14,7 @@ A skill's own text wins where it says something different; this file fills in wh
 | None | The whole project |
 | `--diff [base]` | The changed files and what they touch directly. `base` defaults to `origin/<default>` (`gh repo view --json defaultBranchRef`, or `origin/HEAD`). From the repository root, list the files with `git diff --name-only --diff-filter=d <base>...HEAD` (deleted files are skipped for reading); also list deletions (`--diff-filter=D`), since removing a file in the skill's area (an exception handler, a lock, a label) is in scope. Read every changed file in full, not only the hunks. Nothing in the skill's area changed or was deleted → return the single line `<skill>: not applicable (<reason>)` and stop |
 | `--report-only` | Findings only; edit nothing. The default with `--diff` |
-| `--fix` | Apply the fixes. For a path or the whole project, run alone, the default is to report, then ask before fixing. A skill that edits by default (`documenter`, `resiliency`) treats `--fix` as that default |
+| `--fix` | Apply the fixes. For a path or the whole project, run alone, the default is to report, then ask before fixing. A skill that edits by default (`documenter`, `resiliency`, `agent-evals`) treats `--fix` as that default |
 | `--report-only` and `--fix` together | Stop and ask which was meant |
 | `--out FILE` | Also write the report as markdown, with the date and commit (`Commit: <sha>`) at the top. Also record the scope and flags (`Scope:`, `Flags:`). If the file exists with `Commit:` equal to HEAD, the same scope and flags, and a clean tree, reuse it (with `--fix`, go straight to fixing) instead of reviewing again |
 
@@ -109,6 +109,7 @@ The routing below is the one place that says which skill runs when; callers poin
 | `perf-review` | 250+ lines touching request paths, data access or loops | `--diff --report-only` | `rows` |
 | `concurrency-audit` | 250+ lines adding or changing threads, executors, `@Async`, `CompletableFuture`, parallel streams, virtual threads, locks, or mutable fields on shared beans | `--diff --report-only` | `rows` |
 | `api-audit` | 250+ lines changing controllers, route handlers, request or response DTOs, exception handlers or an API spec | `--diff --report-only` | `rows` |
+| `agent-evals` | any size, in a project with an eval suite, when the diff changes prompts, tools, graph nodes, parsers, the model or its settings, or the golden files | `--diff --report-only` (reads the deterministic suite; never `--live`) | `rows` |
 | `documenter` | every PR except Dependabot and docs-only, any size, after the fixes are committed | `--diff` (edits; its `Docs:` commit doesn't count toward 250) | one line |
 
 Under 250 lines, the self-review checks design, performance, concurrency and API by eye instead of running those four. When unsure whether a security check applies, run it: each returns "not applicable" quickly. `dynamodb-optimizer`, `ui-optimizer`, `java-modernizer` and `resiliency` don't run on PRs.
@@ -125,5 +126,5 @@ Under 250 lines, the self-review checks design, performance, concurrency and API
 | `fix-ci` (and `pr-review` fixing red CI) | `test-gen` | `--diff` on the PR's branch, commit only |
 | `pr-triage` | `pr-review`, `resolve-conflicts` | one agent per PR |
 | `post-merge-sync` | `deep-review` | when the cadence is due |
-| `agent-builder` | `owasp-llm-top10` (whole agent), `agent-evals` (planned; when installed), `resiliency`'s checklist, `mcp-builder` for MCP tools | a recommendation in its report, not a call |
+| `agent-builder` | `owasp-llm-top10` (whole agent), `agent-evals`, `resiliency`'s checklist, `mcp-builder` for MCP tools | a recommendation in its report, not a call |
 | `perf-review`, `owasp-top10`, `mcp-builder` | point to `dynamodb-optimizer`, `ui-optimizer`, `owasp-llm-top10`, `secret-history-scan`, `resiliency` | a recommendation in the report, not a call |
