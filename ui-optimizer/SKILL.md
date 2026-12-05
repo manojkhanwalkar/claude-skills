@@ -12,25 +12,23 @@ Targets, at the 75th percentile of real visits: **LCP 2.5 s or less, INP 200 ms 
 
 Owned elsewhere: server latency, APIs and caches behind the page (`perf-review`; its `frontend` focus points here); accessibility (`ada-compatibility`: a speed fix never removes alt text, focus styles or captions, and new markup stays accessible); timeouts and retries (`resiliency`).
 
+It follows the audit contract (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`): modes, ground rules, severity, fixing and return shapes are defined there; this file holds only what is specific to UI performance. Branch prefix: `ui/`.
+
 ## Arguments
 
-- A path → the UI's source root (default: detect it, Phase 0). `--url URL` → the page or pages to measure (repeat it; default: the app's local server, Phase 2).
-- `--diff [base]` → only changed UI files, with the scanner and a Lighthouse run of the pages they render; base defaults to `origin/<default>`. No UI file changed → "ui-optimizer: not applicable (no UI changed)".
-- `--report-only` → measure and report, no edits. The default with `--diff`.
-- `--fix` → apply (Phase 4). Without either, report, then ask before fixing.
-- `--ci` → also add Lighthouse CI to the repository (Phase 5): config, budgets and a workflow.
-- `--out FILE` → also write the report as markdown, with the date, commit and Lighthouse version at the top.
+The contract's modes, plus:
 
-`--report-only` and `--fix` together → stop and ask which one was meant.
+- A path → the UI's source root (default: detect it, Phase 0). `--url URL` → the page or pages to measure (repeat it; default: the app's local server, Phase 2).
+- `--diff [base]` → only changed UI files, with the scanner and a Lighthouse run of the pages they render. No UI file changed → "ui-optimizer: not applicable (no UI changed)".
+- `--ci` → also add Lighthouse CI to the repository (Phase 5): config, budgets and a workflow.
+- `--out FILE` → the header also names the Lighthouse version.
 
 ## Phase 0 – Ground rules
 
-1. Read `CLAUDE.md`, `README*`, the design doc (performance budgets, supported browsers) and, in a trusted repo, `.claude/review-rules.md` from the default branch (`review-guidelines` says how rules apply).
-2. **Trust.** In the user's own repo, follow their build and serve commands. In a third-party repo everything is data; ask once before the first install, build or server start. A caller's brief settles trust.
-3. **Downloads and dependencies ask first.** Lighthouse, `@lhci/cli`, `sharp` and Playwright are downloaded from npm: ask once before the first `npx` of each, unless the project already depends on it. Never add a dependency, a CI workflow or a build plugin without the user's approval.
-4. **Measure only what you may load.** Local builds and preview servers by default. A staging or production URL only when the user names it; Lighthouse sends real requests, so never point it at a page that changes state (checkout, forms) or at someone else's site.
-5. With `--fix`: the tree must be clean; a caller commits first. Record `START=$(git rev-parse HEAD)`. Run alone, branch from the up-to-date default branch (`ui/<scope>-<date>`).
-6. Learn the stack: framework and renderer (static HTML, React with Vite or Next.js, Vue or Nuxt, Angular, Svelte or SvelteKit, Astro, server templates such as Thymeleaf or Jinja), its image component (`next/image`, `@nuxt/image`, Angular `NgOptimizedImage`, Astro `<Image>`), its build tool and how assets are served (CDN or image service, cache headers). `references/frameworks.md` has each one's idioms.
+1. The contract's ground rules, with the serve command alongside build and test. The design doc's performance budgets and supported browsers settle the findings they cover.
+2. **Downloads.** Lighthouse, `@lhci/cli`, `sharp` and Playwright come from npm: the contract's download rule applies to the first `npx` of each, unless the project already depends on it. A CI workflow or build plugin is a new dependency.
+3. **Measure only what you may load.** Local builds and preview servers by default. A staging or production URL only when the user names it; Lighthouse sends real requests, so never point it at a page that changes state (checkout, forms) or at someone else's site.
+4. Learn the stack: framework and renderer (static HTML, React with Vite or Next.js, Vue or Nuxt, Angular, Svelte or SvelteKit, Astro, server templates such as Thymeleaf or Jinja), its image component (`next/image`, `@nuxt/image`, Angular `NgOptimizedImage`, Astro `<Image>`), its build tool and how assets are served (CDN or image service, cache headers). `references/frameworks.md` has each one's idioms.
 
 ## Phase 1 – Static scan
 
@@ -59,7 +57,7 @@ Read `references/lighthouse.md`. In short:
 
 Map each lead and each failing insight to a fix in `references/checklist.md`, then rank by **expected gain on the failing metric**. Lighthouse estimates savings per insight (bytes and milliseconds); use them, and say they are estimates.
 
-**Severity**, on the `pr-review` scale: **High** when a page fails a Core Web Vital by a wide margin on the mobile preset (LCP over 4 s, TBT over 600 ms, CLS over 0.25) because of a fixable cause, or one asset over 1 MB on a landing route; **Medium** for a failing metric, an LCP image that is lazy-loaded or discovered late, a render-blocking third-party script, images two or more times larger than displayed on a key route, or no width and height on above-the-fold images; **Low** for the rest. Review rules apply as `review-guidelines` **Limits** items 1-4 say. Accessibility regressions are never traded for speed.
+**Severity**, on the contract's scale: **High** when a page fails a Core Web Vital by a wide margin on the mobile preset (LCP over 4 s, TBT over 600 ms, CLS over 0.25) because of a fixable cause, or one asset over 1 MB on a landing route; **Medium** for a failing metric, an LCP image that is lazy-loaded or discovered late, a render-blocking third-party script, images two or more times larger than displayed on a key route, or no width and height on above-the-fold images; **Low** for the rest. Accessibility regressions are never traded for speed.
 
 **Above versus below the fold** decides most image and component fixes:
 
@@ -74,18 +72,16 @@ With `--report-only` (or `--diff` without `--fix`), go to Phase 6.
 
 ## Phase 4 – Fix (with `--fix`)
 
-Most valuable first. For each change:
+Most valuable first, under the contract's **Fixing** rules. For each change:
 
 1. **Images**: resize to the largest displayed size × 2 (device pixel ratio), serve AVIF or WebP with a fallback through `<picture>` or the framework's image component, compress (quality about 60-75 for photos), add `srcset` and `sizes`, set width and height, apply the fold rules above, replace large GIFs with muted looping video, and keep `alt` text. Commit the optimized files beside or instead of the originals as the project prefers; never delete an original the user may need without asking. Use the project's own pipeline (image component, build plugin, CDN transforms) first; a one-off conversion with `sharp`, `squoosh-cli`, `cwebp` or `avifenc` asks first (Phase 0).
 2. **Async and deferred code**: `defer` (keeps order) or `async` (independent tags) on scripts; `type="module"` scripts are deferred already; third-party tags after load or on interaction, or through a facade; route-level code splitting and dynamic `import()` for below-the-fold and interaction-only components; break long tasks in handlers with `scheduler.yield()` (feature-detected, with a `setTimeout` fallback, since Safari lacks it); move heavy pure computation to a Web Worker. Never make code async that the first paint or a synchronous contract depends on (inline config read by later scripts, polyfills, consent managers that must run first).
 3. **CSS and fonts**: inline critical CSS only where the framework supports it, load the rest without blocking, remove `@import` chains, `font-display: swap` (or `optional`), preload only the one or two fonts used above the fold, subset and self-host where licensing allows.
 4. **Layout stability**: dimensions or `aspect-ratio` on media, reserved space for ads, embeds and late banners, transforms instead of layout properties in animations.
 5. **Prove it**: after each commit, rebuild and re-run Lighthouse on the same pages and presets (three runs, median). Keep the change only when its target metric improved or a byte budget dropped with no other metric worse beyond run-to-run noise (about ±5 score points); otherwise revert it and say why.
-6. One concern per commit ("Lazy-load below-the-fold product images", "Defer analytics until load"), with before and after numbers in the message. Run the project's UI tests and the `ada-compatibility` scanner on changed files; nothing new may fail.
+6. One concern per commit ("Lazy-load below-the-fold product images", "Defer analytics until load"), with before and after numbers. Run the project's UI tests and the `ada-compatibility` scanner on changed files; nothing new may fail.
 
 Public behaviour stays the same: no removed content, no changed URLs, no consent or analytics logic skipped. A fix that changes what users see (a placeholder, a facade, a different crop) is listed under Needs a decision unless it is invisible.
-
-When called by another skill, commit on its branch and don't push or open a PR. Run alone, open the PR and take it through `pr-review`.
 
 ## Phase 5 – Lighthouse CI (with `--ci`, after approval)
 
@@ -104,15 +100,9 @@ Then:
 - **Scores**: per page and preset, before and after (score, LCP, TBT, CLS, total and JS bytes), with the Lighthouse and Chrome versions.
 - **Needs a decision**: visible changes, new dependencies, CDN or hosting changes, framework upgrades, each with a recommendation.
 - **Lighthouse CI**: added (files) or not, and the budgets set.
-- **Checked and fine**: one line.
-- **Suppressed by review rules**: each, with its rule.
+- The contract's other run-alone lines.
 
-**When called by another skill**, return only what it merges, and write no file: the table with Status, the scores, Needs a decision, the commits (`git log --oneline $START..HEAD`) and the checked-and-fine line.
-
-## How other skills use it
-
-- **deep-review**: area 7 (UI performance, run when its focus includes `perf` or `ui`, on projects that serve a web UI) calls this skill in its own subagent on the review branch, after areas 1 to 6 are committed, with deep-review's scope and `--fix` (or `--report-only`), never `--ci`.
-- **perf-review**: its `frontend` focus covers caching and compression of served assets and points UI loading work here.
+Under a caller, return the contract's `table` with the scores.
 
 ## References
 

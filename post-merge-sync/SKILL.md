@@ -21,7 +21,7 @@ It only records and tidies what was merged. It never changes product code, never
 ## Phase 1 – Load the merges
 
 1. `git fetch --prune origin`. Find the default branch: `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`.
-2. **Project memory.** The directory is `~/.claude/projects/<slug>/memory/`. The slug is the absolute path of the directory Claude Code was started in, with every character other than `A–Z`, `a–z` and `0–9` replaced by `-` (so `/home/me/.config/app` becomes `-home-me--config-app`). If that directory doesn't exist, `ls ~/.claude/projects/` and pick the entry that matches the repository's path; if none matches, say so and don't create memory files in a guessed location. Read `MEMORY.md` and the files it points to, and note:
+2. **Project memory**, found as `${CLAUDE_SKILL_DIR}/../CONVENTIONS.md` says (from the main checkout, so a sync run from a worktree still reads the same counters). Read `MEMORY.md` and the files it points to, and note:
    - the design doc and diagram links. Both are optional (the design-doc convention in `${CLAUDE_SKILL_DIR}/../CONVENTIONS.md`; the user's `CLAUDE.md` overrides it). If the memory names neither and the user's rules ask for them, look for them with the Artifact tool's `list` action (the doc named like the project, the diagram "<project> System Diagram"); if neither names them, skip Phase 3. For a skills repo whose catalogue doc the memory or the user's rules name, that doc is the design doc and its own flow diagram stands in for a canvas;
    - the counters: total merged PRs, merged PRs since the last deep review, and the last deep review (PR, SHA, merge time);
    - the last sync (PR number, merge SHA and `mergedAt`), if recorded;
