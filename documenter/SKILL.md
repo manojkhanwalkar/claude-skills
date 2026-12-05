@@ -18,7 +18,7 @@ It follows the audit contract (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`) for m
 
 The contract's modes, plus:
 
-- `--diff [base]` → only the types and functions the change touched: declared, edited, or containing an edited line.
+- `--diff [base]` → only the types and functions the change touched: declared, edited, or containing an edited line. It **edits** in this mode too, unlike the contract's `--diff` default; `--report-only` makes it report.
 - No flag, or `--fix` → edit (the default here). `--report-only` → list missing, non-standard and stale comments; edit nothing.
 - `--check` → like `--report-only`, but end with `DOCS CHECK: FAIL (<n> missing, <m> stale)` or `DOCS CHECK: PASS`, so a CI step or another skill can gate on it.
 - `--min-lines N` → the method threshold: a body of more than N lines of code (non-blank, non-comment) needs a comment. Default 10.
