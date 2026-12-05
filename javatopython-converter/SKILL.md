@@ -1,6 +1,6 @@
 ---
 name: javatopython-converter
-description: Port a Java project (Spring Boot, MCP, CLI, library) to behaviour-equivalent Python in a new repo, with golden-file parity tests and a 95% gate. Not for keeping a port in step (port-parity). Args - [JAVA_PATH] [--name NAME] [--dir DIR] [--public] [--module PATH] [--no-merge].
+description: Port a Java project to behaviour-equivalent Python in a new repo with parity tests and a 95% gate. Not for syncing a port (port-parity). Args - [JAVA_PATH] [--name NAME] [--public]
 license: Apache-2.0
 ---
 

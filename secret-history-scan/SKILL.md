@@ -1,6 +1,6 @@
 ---
 name: secret-history-scan
-description: Scan a repo's whole git history for committed secrets, check liveness only with approval, report masked with rotation first. Use before going public or after a leak. Not for a diff (security-review). Args - [repo] [--include-pr-refs] [--reflog] [--verify] [--out FILE].
+description: Scan a repo's whole git history for committed secrets; liveness only with approval, masked report. Use before going public. Not for a diff (security-review). Args - [repo] [--verify]
 license: Apache-2.0
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: perf-review
-description: Find and fix proven performance costs - hot paths, N+1 calls, scans, unbounded memory, blocking - with estimates and JMH or load-test proof. Use for "make it faster", "latency". Not for retries (resiliency). Args - [path] [--diff [base]] [--report-only] [--fix] [--focus LIST] [--out FILE].
+description: Find and fix proven performance costs - hot paths, N+1, scans, unbounded memory, blocking - with JMH proof. Not for retries (resiliency). Args - [path] [--diff [base]] [--fix] [--focus]
 license: Apache-2.0
 ---
 

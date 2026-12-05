@@ -1,6 +1,6 @@
 ---
 name: resiliency
-description: Make services resilient - timeouts on every outbound call, safe retries with backoff and jitter, token bucket plus concurrency cap (429 with Retry-After); owns the shared checklist. Not for speed (perf-review). Args - [path] [--diff [base]] [--retries-only|--limits-only] [--report-only] [--fix].
+description: Make services resilient - timeouts, safe retries with backoff and jitter, token bucket plus concurrency cap; owns the checklist. Not for speed (perf-review). Args - [path] [--diff [base]] [--fix]
 license: Apache-2.0
 ---
 

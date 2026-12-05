@@ -1,6 +1,6 @@
 ---
 name: concurrency-audit
-description: Find and fix concurrency bugs - races, check-then-act, deadlocks, lost interrupts, leaked executors, virtual-thread pinning - proved by stress tests. Use for "race condition", "thread safety". Not for speed (perf-review). Args - [path] [--diff [base]] [--report-only] [--fix] [--out FILE].
+description: Find and fix races, deadlocks, lost interrupts, leaked executors, virtual-thread pinning, proved by stress tests. Not for speed (perf-review). Args - [path] [--diff [base]] [--fix]
 license: Apache-2.0
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: api-audit
-description: Audit REST/JSON APIs - status codes, RFC 9457 errors, validation, pagination, versioning, idempotency, BOLA - and fix without breaking clients. Use for "API review". Not for a full security audit (owasp-top10). Args - [path] [--diff [base]] [--report-only] [--fix] [--out FILE].
+description: Audit REST/JSON APIs - status codes, RFC 9457 errors, validation, pagination, idempotency, BOLA. Not for full security (owasp-top10). Args - [path] [--diff [base]] [--report-only] [--fix]
 license: Apache-2.0
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: microservices-refactor
-description: Assess a codebase for microservices and extract them safely - rate each split now, later or never, then one service per PR (Strangler Fig). Use to split a monolith. Not for a whole-code cleanup (deep-review). Args - [path] [--report-only] [--service NAME] [--out FILE].
+description: Assess a codebase for microservices, rate each split, extract one service per PR (Strangler Fig). Not for cleanup (deep-review). Args - [path] [--report-only] [--service NAME]
 license: Apache-2.0
 ---
 

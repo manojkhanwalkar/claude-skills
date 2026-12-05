@@ -334,7 +334,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--skills", default=str(Path.home() / ".claude" / "skills"),
                         help="skills folder whose descriptions are measured against the listing budget")
     parser.add_argument("--context", type=int, default=200_000, help="context window in tokens")
-    parser.add_argument("--desc-target", type=int, default=400, help="description length to flag above")
+    parser.add_argument("--desc-target", type=int, default=200, help="description length to flag above")
     args = parser.parse_args(argv)
     since = since_from(args)
     projects = Path(args.projects)

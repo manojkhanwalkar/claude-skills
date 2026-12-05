@@ -1,6 +1,6 @@
 ---
 name: agent-evals
-description: Test what an agent does, not only whether it is safe - golden conversations, tool calls and arguments, decision-band and score stability, cost and latency budgets, regression evals as a CI gate. Not for security (owasp-llm-top10). Args - [path] [--diff [base]] [--report-only] [--live] [--runs N].
+description: Test what an agent does - golden conversations, tool calls, score stability, cost and latency budgets, CI gate. Not for security (owasp-llm-top10). Args - [path] [--diff] [--live]
 license: Apache-2.0
 ---
 

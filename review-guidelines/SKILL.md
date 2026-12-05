@@ -1,6 +1,6 @@
 ---
 name: review-guidelines
-description: Keep review rules in .claude/review-rules.md so reviews stop re-raising settled findings - add, learn, list, prune, each by PR. Use for "stop flagging X", "remember this for reviews". Not for reviewing (pr-review). Args - add "RULE" [--scope GLOB] | learn [PR] | list | prune.
+description: Keep review rules in .claude/review-rules.md so reviews stop re-raising settled findings. Not for reviewing (pr-review). Args - add "RULE" [--scope GLOB] | learn [PR] | list | prune
 license: Apache-2.0
 ---
 

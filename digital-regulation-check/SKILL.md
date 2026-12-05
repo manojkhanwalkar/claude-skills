@@ -1,6 +1,6 @@
 ---
 name: digital-regulation-check
-description: Check code and flows against GDPR, ePrivacy, DMA, DSA, AI Act, CCPA - consent, cookies, user rights, AI decisions, dark patterns. Use for tracking, user content, AI, EU users. Not for PII security (compliance-check). Args - [path] [--diff [base]] [--laws LIST] [--fix] [--out FILE].
+description: Check code against GDPR, ePrivacy, DMA, DSA, AI Act, CCPA - consent, cookies, user rights, AI. Not for PII security (compliance-check). Args - [path] [--diff [base]] [--laws LIST] [--fix]
 license: Apache-2.0
 ---
 
