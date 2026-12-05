@@ -52,6 +52,8 @@ For **agents and LLM features**, also check:
 - a user's token passed through to a tool or downstream agent instead of a scoped one;
 - runaway cost (unbounded loops, retries, or context growth).
 
+For every flow or store whose data must stay secret or authentic past about 2030, add a **harvest now, decrypt later** threat when its key exchange, key wrapping or signatures are quantum-vulnerable (RSA, DH, ECDH, ECDSA, EdDSA). Its owner skill is `crypto-review --pqc`, and its NFR names the post-quantum algorithm (for example hybrid `X25519MLKEM768` on that hop).
+
 Keep threats the design already mitigates as **Mitigated** rows naming the control, so removing that control later reopens them.
 
 ## Phase 3 – Rate and assign
@@ -68,7 +70,7 @@ Impact sets a floor: a threat whose impact the contract's scale calls Critical o
 
 Give each threat:
 - a **mitigation** that a test can prove (not "be careful");
-- an **owner skill** that will build or check it: `service-auth` (authentication and authorization), `resiliency` (limits, timeouts), `compliance-check` (PII, PCI, audit trails), `owasp-llm-top10` (agent risks), `observability` (audit and tracing), or plain code;
+- an **owner skill** that will build or check it: `service-auth` (authentication and authorization), `crypto-review` (primitives, and post-quantum migration with `--pqc`), `resiliency` (limits, timeouts), `compliance-check` (PII, PCI, audit trails), `owasp-llm-top10` (agent risks), `observability` (audit and tracing), or plain code;
 - a status: Open, Accepted (the user accepts the risk, with a reason), Mitigated (the control or test that does it), or Retired (its element or flow no longer exists).
 
 Only the user accepts a risk. A Critical, High or Medium threat stays Open until it has a mitigation or the user's acceptance.

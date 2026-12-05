@@ -104,6 +104,7 @@ manifest files · `<repository>|repositories \{|http://` · `curl .*\| *(ba)?sh|
 - RSA with PKCS#1 v1.5 encryption padding (prefer OAEP); missing signature verification.
 - Sensitive data stored/transmitted in cleartext; keys not zeroed/rotated; key material in `String`.
 - Custom crypto protocols — check for replay protection, key separation, and downgrade risks.
+- Quantum-vulnerable public-key crypto (RSA, DH, ECDH, ECDSA, EdDSA) protecting data that must stay secret past about 2030 ("harvest now, decrypt later"), and no crypto agility (algorithm hard-coded at each call site, no algorithm id stored with ciphertexts). Report it here and recommend `crypto-review --pqc`, which migrates to ML-KEM and ML-DSA (hybrid first) in a reviewed PR.
 
 **Grep hints**
 `Cipher\.getInstance|MessageDigest|Mac\.getInstance|KeyGenerator|KeyPairGenerator|Signature\.getInstance` ·
