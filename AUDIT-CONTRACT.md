@@ -95,6 +95,8 @@ The report audits (`owasp-top10`, `owasp-llm-top10`, `compliance-check`, `digita
 
 The routing below is the one place that says which skill runs when; callers point here instead of restating it, and callees don't repeat it. The thresholds are the conventions' defaults (the user's `CLAUDE.md` overrides them).
 
+**A routed skill that isn't installed** (a category plugin install without its category, or a skill turned `off` in the project): never skip it silently. Its row reads "not run: not installed (`manoj-<category>`)", naming the plugin from `tools/skills-index.json`. For a security check, run its checklist by hand in the same pass and say so; if that can't be done, the PR doesn't merge until the plugin is installed and the check runs.
+
 **`pr-review`**, on the PR's diff, with `--diff origin/<base>`, in its one review-and-security pass (the reviewer agent on PRs of 250 or more changed lines, the self-review below that):
 
 | Skill | Runs when | Mode | Shape |
