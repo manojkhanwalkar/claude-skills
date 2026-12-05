@@ -21,11 +21,20 @@ Usage:
                                        [--shared] [--force] [--reset] [--dry-run]
   python3 tools/skill_index.py list
   python3 tools/skill_index.py check        (exit 1 when a skill is in no category, or in two)
+  python3 tools/skill_index.py build-plugin CATEGORY OUT_DIR
+
+`build-plugin` assembles one category as a self-contained plugin in OUT_DIR (which must be empty or
+missing): .claude-plugin/plugin.json (the root manifest's metadata, the category's name and skills),
+real copies of the category's skill folders and of any sibling skill folder their Markdown reads through
+${CLAUDE_SKILL_DIR}/../<skill>/, the shared docs they read (CONVENTIONS.md, AUDIT-CONTRACT.md,
+efficiency.md), LICENSE, NOTICE, the icon and a short README. CI publishes each category to its own
+plugin/<category> branch, which marketplace.json lists as manoj-<category>.
 """
 
 from __future__ import annotations
 
 import argparse
+import shutil
 import hashlib
 import json
 import os
@@ -107,7 +116,39 @@ def problems(root: Path, required: bool = False) -> list[str]:
         index = load_index(root)
     except ValueError as e:
         return [str(e)]
-    return check_index(index, skill_names(root))
+    found = check_index(index, skill_names(root))
+    if required and not found:
+        found = check_marketplace(root, index)
+    return found
+
+
+MARKETPLACE = Path(".claude-plugin/marketplace.json")
+
+
+def check_marketplace(root: Path, index: dict) -> list[str]:
+    """Problems: a category the marketplace doesn't list as manoj-<category> from its plugin/<category>
+    branch, or a manoj-<name> branch entry for a category the index no longer has."""
+    try:
+        data = json.loads((root / MARKETPLACE).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return [f"{MARKETPLACE}: missing or not valid JSON, so the category plugins can't be listed"]
+    entries = {p.get("name"): p for p in data.get("plugins", []) if isinstance(p, dict)} \
+        if isinstance(data, dict) else {}
+    found = []
+    for category in index["categories"]:
+        name = plugin_name(category)
+        want = {"source": "github", "repo": MARKETPLACE_REPO, "ref": f"plugin/{category}"}
+        entry = entries.get(name)
+        if entry is None:
+            found.append(f"{MARKETPLACE}: no entry {name!r} for category {category!r} (source {json.dumps(want)})")
+        elif entry.get("source") != want:
+            found.append(f"{MARKETPLACE}: entry {name!r} should have \"source\": {json.dumps(want)}")
+    for name, entry in entries.items():
+        source = entry.get("source")
+        if isinstance(source, dict) and str(source.get("ref", "")).startswith("plugin/") \
+                and source["ref"][len("plugin/"):] not in index["categories"]:
+            found.append(f"{MARKETPLACE}: entry {name!r} points at {source['ref']}, which is not a category")
+    return found
 
 
 def overrides(index: dict, chosen: list[str], mode: str) -> dict[str, str]:
@@ -234,6 +275,85 @@ def profile(root: Path, project: Path, chosen: list[str], mode: str, shared: boo
     return "\n".join(lines)
 
 
+SHARED_DOCS = ("CONVENTIONS.md", "AUDIT-CONTRACT.md", "efficiency.md", "LICENSE", "NOTICE")
+COPIED_FIELDS = ("version", "author", "homepage", "repository", "license", "documentationUrl", "supportUrl",
+                 "privacyPolicyUrl", "icon")
+MARKETPLACE_REPO = "manojkhanwalkar/claude-skills"
+MARKETPLACE_NAME = "manoj-claude-skills"
+SIBLING = re.compile(r"\$\{CLAUDE_SKILL_DIR\}/\.\./([a-z0-9-]+)/")
+IGNORED = shutil.ignore_patterns("__pycache__", "*.pyc", ".coverage*")
+
+
+def plugin_name(category: str) -> str:
+    """The marketplace name of a category's plugin."""
+    return f"manoj-{category}"
+
+
+def siblings(root: Path, skill: str, skills: list[str]) -> list[str]:
+    """Other skills whose files this skill's Markdown reads through ${CLAUDE_SKILL_DIR}/../<skill>/."""
+    found = set()
+    for md in sorted((root / skill).rglob("*.md")):
+        found.update(m for m in SIBLING.findall(md.read_text(encoding="utf-8")) if m in skills and m != skill)
+    return sorted(found)
+
+
+def plugin_manifest(root: Path, index: dict, category: str) -> dict:
+    """plugin.json for one category: the root manifest's metadata, its own name, description and skills."""
+    base = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    entry = index["categories"][category]
+    manifest = {"name": plugin_name(category),
+                "displayName": f"{base.get('displayName', base['name'])}: {category}",
+                "description": f"{entry['description']}. The {category} part of {base['name']}; "
+                               "install the categories a project needs."}
+    manifest.update({k: base[k] for k in COPIED_FIELDS if k in base})
+    manifest["skills"] = [f"./{s}" for s in entry["skills"]]
+    return manifest
+
+
+def build_plugin(root: Path, category: str, out: Path) -> list[str]:
+    """Assemble one category as a self-contained plugin in `out`; returns the top-level entries written."""
+    index = valid_index(root)
+    if category not in index["categories"]:
+        raise ValueError(f"unknown category: {category} (see: skill_index.py list)")
+    if out.exists() and any(out.iterdir()):
+        raise ValueError(f"{out}: not empty")
+    out.mkdir(parents=True, exist_ok=True)
+    skills = skill_names(root)
+    listed = index["categories"][category]["skills"]
+    folders = sorted(set(listed) | {d for s in listed for d in siblings(root, s, skills)})
+    for name in folders:
+        shutil.copytree(root / name, out / name, ignore=IGNORED)
+    for name in SHARED_DOCS:
+        if (root / name).is_file():
+            shutil.copy2(root / name, out / name)
+    manifest = plugin_manifest(root, index, category)
+    (out / ".claude-plugin").mkdir()
+    icon = manifest.get("icon")
+    if isinstance(icon, str) and (root / icon).is_file():
+        shutil.copy2(root / icon, out / icon)
+    (out / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+                                                        encoding="utf-8")
+    extra = [s for s in folders if s not in listed]
+    readme = [f"# {manifest['name']}", "",
+              f"{index['categories'][category]['description']}. Generated from "
+              f"[{manifest.get('repository', 'the skills repository')}]({manifest.get('repository', '')}) "
+              "by `tools/skill_index.py build-plugin`; change the skills there, not here.", "",
+              "Skills: " + ", ".join(f"`{s}`" for s in listed) + ".", "",
+              "Install it beside the core category (pull request review, CI and merge upkeep), from the "
+              "marketplace that lists every category:", "", "```bash",
+              f"claude plugin marketplace add {MARKETPLACE_REPO}",
+              f"claude plugin install {manifest['name']}@{MARKETPLACE_NAME}", "```", "",
+              "Or in a session: "
+              f"`/plugin install {manifest['name']} --marketplace {MARKETPLACE_REPO}`. "
+              "Enable it per project with `enabledPlugins` in `.claude/settings.json` so each project lists "
+              "only the skills it uses."]
+    if extra:
+        readme += ["", "Also included, as files those skills read (not listed as skills): "
+                   + ", ".join(f"`{s}`" for s in extra) + "."]
+    (out / "README.md").write_text("\n".join(readme) + "\n", encoding="utf-8")
+    return sorted(p.name for p in out.iterdir())
+
+
 def listing(root: Path) -> str:
     """The categories, one line each, with their skills."""
     index = valid_index(root)
@@ -255,12 +375,18 @@ def main(argv: list[str], root: Path = ROOT, records: Path = RECORDS) -> int:
     q.add_argument("--dry-run", action="store_true")
     sub.add_parser("list", help="print the categories")
     sub.add_parser("check", help="every skill in exactly one category")
+    b = sub.add_parser("build-plugin", help="assemble one category as a self-contained plugin")
+    b.add_argument("category")
+    b.add_argument("out")
     args = parser.parse_args(argv)
     try:
         if args.command == "profile":
             chosen = [c.strip() for c in args.categories.split(",") if c.strip()]
             print(profile(root, Path(args.project).resolve(), chosen, args.mode, args.shared, args.reset,
                           args.dry_run, args.force, records))
+            return 0
+        if args.command == "build-plugin":
+            print("\n".join(build_plugin(root, args.category, Path(args.out).resolve())))
             return 0
         if args.command == "list":
             print(listing(root))

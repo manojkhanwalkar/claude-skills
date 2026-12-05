@@ -9,6 +9,66 @@
       "name": "manoj-skills",
       "source": "./",
       "license": "Apache-2.0"
+    },
+    {
+      "name": "manoj-core",
+      "source": {
+        "source": "github",
+        "repo": "manojkhanwalkar/claude-skills",
+        "ref": "plugin/core"
+      },
+      "description": "Pull request flow and upkeep: review, CI, conflicts, merge follow-up, tests, doc comments, deep review",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "manoj-security",
+      "source": {
+        "source": "github",
+        "repo": "manojkhanwalkar/claude-skills",
+        "ref": "plugin/security"
+      },
+      "description": "Security, compliance, accessibility and crypto: audits, threat models, auth, post-quantum migration",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "manoj-quality",
+      "source": {
+        "source": "github",
+        "repo": "manojkhanwalkar/claude-skills",
+        "ref": "plugin/quality"
+      },
+      "description": "Design, performance, concurrency, APIs, modernization, resilience, docs, observability, end-to-end tests and SLOs",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "manoj-agents",
+      "source": {
+        "source": "github",
+        "repo": "manojkhanwalkar/claude-skills",
+        "ref": "plugin/agents"
+      },
+      "description": "LLM agents and MCP: build, evaluate, cost, MCP servers and UIs, paper prototypes",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "manoj-build",
+      "source": {
+        "source": "github",
+        "repo": "manojkhanwalkar/claude-skills",
+        "ref": "plugin/build"
+      },
+      "description": "Specs, ports and emulator fidelity",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "manoj-maintenance",
+      "source": {
+        "source": "github",
+        "repo": "manojkhanwalkar/claude-skills",
+        "ref": "plugin/maintenance"
+      },
+      "description": "Keeping the skills themselves cheap and well routed",
+      "license": "Apache-2.0"
     }
   ]
 }

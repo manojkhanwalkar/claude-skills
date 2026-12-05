@@ -37,6 +37,15 @@ class Repo:
         (self.root / "not-a-skill").mkdir()
         if index is not None:
             self.write_index(index)
+            self.write_marketplace(index)
+
+    def write_marketplace(self, index, raw=None, extra=()):
+        plugins = [{"name": si.plugin_name(c),
+                    "source": {"source": "github", "repo": si.MARKETPLACE_REPO, "ref": f"plugin/{c}"}}
+                   for c in index["categories"]] + list(extra)
+        (self.root / ".claude-plugin").mkdir(exist_ok=True)
+        (self.root / si.MARKETPLACE).write_text(raw if raw is not None else json.dumps({"plugins": plugins}),
+                                               encoding="utf-8")
 
     def write_index(self, index, raw=None):
         (self.root / si.INDEX).write_text(raw if raw is not None else json.dumps(index), encoding="utf-8")
@@ -124,6 +133,87 @@ class IndexChecks(unittest.TestCase):
     def test_real_index_covers_this_repository(self):
         root = Path(__file__).resolve().parent.parent
         self.assertEqual(si.problems(root, required=True), [])
+
+
+class Marketplace(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.close)
+
+    def test_good_marketplace(self):
+        self.assertEqual(si.problems(self.repo.root, required=True), [])
+
+    def test_missing_wrong_and_stale_entries(self):
+        index = json.loads(json.dumps(INDEX))
+        self.repo.write_marketplace({"categories": {"core": {}}}, extra=[
+            {"name": "manoj-agents", "source": "./"},
+            {"name": "manoj-old", "source": {"source": "github", "repo": si.MARKETPLACE_REPO, "ref": "plugin/old"}}])
+        found = si.check_marketplace(self.repo.root, index)
+        self.assertTrue(any("no entry 'manoj-security'" in p for p in found))
+        self.assertTrue(any("entry 'manoj-agents' should have" in p for p in found))
+        self.assertTrue(any("'manoj-old' points at plugin/old, which is not a category" in p for p in found))
+
+    def test_unreadable_marketplace(self):
+        self.repo.write_marketplace(INDEX, raw="{nope")
+        self.assertEqual(si.check_marketplace(self.repo.root, INDEX),
+                         [f"{si.MARKETPLACE}: missing or not valid JSON, so the category plugins can't be listed"])
+        self.repo.write_marketplace(INDEX, raw="[]")
+        self.assertTrue(any("no entry 'manoj-core'" in p for p in si.check_marketplace(self.repo.root, INDEX)))
+
+
+class BuildPlugin(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.close)
+        root = self.repo.root
+        (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({
+            "name": "manoj-skills", "displayName": "Manoj Skills", "version": "1.2.3", "license": "Apache-2.0",
+            "repository": "https://example.com/repo", "icon": "./.claude-plugin/icon.png",
+            "skills": ["./pr-review"]}), encoding="utf-8")
+        (root / ".claude-plugin" / "icon.png").write_bytes(b"png")
+        for doc in ("CONVENTIONS.md", "AUDIT-CONTRACT.md", "LICENSE"):
+            (root / doc).write_text(doc, encoding="utf-8")
+        (root / "crypto-review" / "SKILL.md").write_text(
+            "Run ${CLAUDE_SKILL_DIR}/../agent-evals/scripts/x.py and ${CLAUDE_SKILL_DIR}/../ghost/y.\n"
+            "Read ${CLAUDE_SKILL_DIR}/../CONVENTIONS.md.\n", encoding="utf-8")
+        (root / "crypto-review" / "__pycache__").mkdir()
+        (root / "crypto-review" / "__pycache__" / "x.pyc").write_bytes(b"")
+        self.out = self.repo.project / "built"
+
+    def test_builds_a_self_contained_plugin(self):
+        names = si.build_plugin(self.repo.root, "security", self.out)
+        self.assertEqual(names, [".claude-plugin", "AUDIT-CONTRACT.md", "CONVENTIONS.md", "LICENSE", "README.md",
+                                 "agent-evals", "crypto-review", "owasp-top10"])
+        manifest = json.loads((self.out / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "manoj-security")
+        self.assertEqual(manifest["version"], "1.2.3")
+        self.assertEqual(manifest["displayName"], "Manoj Skills: security")
+        self.assertEqual(manifest["skills"], ["./owasp-top10", "./crypto-review"])
+        self.assertTrue((self.out / ".claude-plugin" / "icon.png").is_file())
+        self.assertFalse((self.out / "crypto-review" / "__pycache__").exists())
+        readme = (self.out / "README.md").read_text(encoding="utf-8")
+        self.assertIn("claude plugin install manoj-security@manoj-claude-skills", readme)
+        self.assertIn("Also included, as files those skills read (not listed as skills): `agent-evals`", readme)
+        self.assertGreaterEqual(len(readme.split()), 40, "the plugin directory needs 40 words")
+
+    def test_siblings_only_names_real_other_skills(self):
+        self.assertEqual(si.siblings(self.repo.root, "crypto-review", si.skill_names(self.repo.root)),
+                         ["agent-evals"])
+
+    def test_refuses_non_empty_output_and_unknown_category(self):
+        self.out.mkdir()
+        (self.out / "x").write_text("x", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "not empty"):
+            si.build_plugin(self.repo.root, "security", self.out)
+        with self.assertRaisesRegex(ValueError, "unknown category: nope"):
+            si.build_plugin(self.repo.root, "nope", self.repo.project / "other")
+
+    def test_command_line(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = si.main(["build-plugin", "core", str(self.out)], root=self.repo.root, records=self.repo.records)
+        self.assertEqual(code, 0)
+        self.assertIn("pr-review", out.getvalue())
 
 
 class Overrides(unittest.TestCase):

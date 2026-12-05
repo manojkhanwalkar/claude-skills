@@ -1,0 +1,66 @@
+# Publishes each category of tools/skills-index.json as its own plugin on a plugin/<category> branch,
+# which .claude-plugin/marketplace.json lists as manoj-<category>. master keeps the full plugin
+# (manoj-skills, the root plugin.json the plugin directory reads); these branches are generated copies,
+# never edited by hand. Each run adds an ordinary commit on top of each branch whose content changed
+# (no force-push), so installs see a normal history. CI validates every built category on each PR.
+# Actions are pinned to commit SHAs (tag in the comment); Dependabot updates them. No artifacts.
+name: Publish category plugins
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-plugins
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish plugin branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the generated plugin/<category> branches; nothing else
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Build and push each category
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 tools/skill_index.py check
+          for category in $(python3 -c 'import json; print(" ".join(json.load(open("tools/skills-index.json"))["categories"]))'); do
+            branch="plugin/$category"
+            work="$RUNNER_TEMP/$category"
+            built="$RUNNER_TEMP/built-$category"
+            python3 tools/skill_index.py build-plugin "$category" "$built" > /dev/null
+            if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+              git fetch --quiet --depth 1 origin "$branch"
+              git worktree add --quiet --detach "$work" FETCH_HEAD
+            else
+              git worktree add --quiet --orphan -b "$branch" "$work"
+            fi
+            # Replace the tree with the fresh build; .git (a file in a worktree) stays.
+            find "$work" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf -- {} +
+            cp -a "$built/." "$work/"
+            git -C "$work" add -A
+            if git -C "$work" diff --cached --quiet; then
+              echo "$branch: unchanged"
+            else
+              git -C "$work" commit --quiet -m "Build manoj-$category from master ${SOURCE_SHA::12}"
+              git -C "$work" push --quiet origin "HEAD:refs/heads/$branch"
+              echo "$branch: published"
+            fi
+            git worktree remove --force "$work"
+          done

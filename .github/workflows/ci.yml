@@ -53,6 +53,11 @@ jobs:
           fi
           tar -xzf "$cli/$tgz" -C "$cli"
           "$cli/package/claude" plugin validate --strict .
+          # Each category plugin, built the way publish-plugins.yml publishes it to plugin/<category>.
+          for category in $(python3 -c 'import json; print(" ".join(json.load(open("tools/skills-index.json"))["categories"]))'); do
+            python3 tools/skill_index.py build-plugin "$category" "$RUNNER_TEMP/plugin-$category" > /dev/null
+            "$cli/package/claude" plugin validate --strict --profile directory "$RUNNER_TEMP/plugin-$category"
+          done
       - name: Plugin version raised when what the plugin ships changes
         if: github.event_name == 'pull_request'
         run: |
