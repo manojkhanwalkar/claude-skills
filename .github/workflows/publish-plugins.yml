@@ -1,8 +1,10 @@
 # Publishes each category of tools/skills-index.json as its own plugin on a plugin/<category> branch,
 # which .claude-plugin/marketplace.json lists as manoj-<category>. master keeps the full plugin
 # (manoj-skills, the root plugin.json the plugin directory reads); these branches are generated copies,
-# never edited by hand. Each run adds an ordinary commit on top of each branch whose content changed
-# (no force-push), so installs see a normal history. CI validates every built category on each PR.
+# never edited by hand. A category removed from the index leaves its branch behind: the validator stops
+# the marketplace listing it, and the branch is deleted by hand once nobody needs it. Each run adds an
+# ordinary commit on top of each branch whose content changed (no force-push), so installs see a normal
+# history. CI validates every built category on each PR.
 # Actions are pinned to commit SHAs (tag in the comment); Dependabot updates them. No artifacts.
 name: Publish category plugins
 
@@ -21,6 +23,8 @@ concurrency:
 jobs:
   publish:
     name: Publish plugin branches
+    # Only reviewed code on master is published, also when started by hand from another branch.
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -40,16 +44,25 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           python3 tools/skill_index.py check
-          for category in $(python3 -c 'import json; print(" ".join(json.load(open("tools/skills-index.json"))["categories"]))'); do
+          # Assigned first, so a failing python stops the step under -e instead of looping zero times.
+          categories="$(python3 -c 'import json; print(" ".join(json.load(open("tools/skills-index.json"))["categories"]))')"
+          [ -n "$categories" ] || { echo "::error::no categories in tools/skills-index.json"; exit 1; }
+          for category in $categories; do
             branch="plugin/$category"
             work="$RUNNER_TEMP/$category"
             built="$RUNNER_TEMP/built-$category"
             python3 tools/skill_index.py build-plugin "$category" "$built" > /dev/null
-            if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            # ls-remote --exit-code: 0 found, 2 no such branch; anything else (network) fails the step.
+            status=0
+            git ls-remote --exit-code --heads origin "$branch" > /dev/null || status=$?
+            if [ "$status" -eq 0 ]; then
               git fetch --quiet --depth 1 origin "$branch"
               git worktree add --quiet --detach "$work" FETCH_HEAD
-            else
+            elif [ "$status" -eq 2 ]; then
               git worktree add --quiet --orphan -b "$branch" "$work"
+            else
+              echo "::error::git ls-remote failed for $branch (exit $status)"
+              exit 1
             fi
             # Replace the tree with the fresh build; .git (a file in a worktree) stays.
             find "$work" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf -- {} +

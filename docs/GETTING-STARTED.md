@@ -8,7 +8,7 @@ A skill is a written procedure that [Claude Code](https://claude.com/claude-code
 
 There are two ways to start one:
 
-- **Type it** as a slash command: `/manoj-skills:pr-review 12` (installed as a plugin) or `/pr-review 12` (cloned into `~/.claude/skills`).
+- **Type it** as a slash command: `/manoj-skills:pr-review 12` (installed as the full plugin), `/manoj-core:pr-review 12` (installed as category plugins: the prefix is the plugin that holds the skill) or `/pr-review 12` (cloned into `~/.claude/skills`). The examples below use the full plugin's prefix.
 - **Just ask.** "Review and merge PR 12" makes Claude pick `pr-review` on its own, because the request matches the skill's description.
 
 A skill never approves anything for you. When a decision is yours (merging past an open problem, accepting a risk, changing what a spec says), it stops and asks.

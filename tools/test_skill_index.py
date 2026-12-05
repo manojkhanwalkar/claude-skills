@@ -153,6 +153,10 @@ class Marketplace(unittest.TestCase):
         self.assertTrue(any("entry 'manoj-agents' should have" in p for p in found))
         self.assertTrue(any("'manoj-old' points at plugin/old, which is not a category" in p for p in found))
 
+    def test_plugins_not_a_list(self):
+        self.repo.write_marketplace(INDEX, raw='{"plugins": null}')
+        self.assertTrue(any("no entry 'manoj-core'" in p for p in si.check_marketplace(self.repo.root, INDEX)))
+
     def test_unreadable_marketplace(self):
         self.repo.write_marketplace(INDEX, raw="{nope")
         self.assertEqual(si.check_marketplace(self.repo.root, INDEX),
@@ -174,8 +178,10 @@ class BuildPlugin(unittest.TestCase):
         for doc in ("CONVENTIONS.md", "AUDIT-CONTRACT.md", "LICENSE"):
             (root / doc).write_text(doc, encoding="utf-8")
         (root / "crypto-review" / "SKILL.md").write_text(
-            "Run ${CLAUDE_SKILL_DIR}/../agent-evals/scripts/x.py and ${CLAUDE_SKILL_DIR}/../ghost/y.\n"
+            "Run ${CLAUDE_SKILL_DIR}/../agent-evals/scripts/x.py; ghost/ is not a skill: ../ghost/y.\n"
             "Read ${CLAUDE_SKILL_DIR}/../CONVENTIONS.md.\n", encoding="utf-8")
+        (root / "agent-evals" / "scripts").mkdir()
+        (root / "agent-evals" / "scripts" / "x.py").write_text("", encoding="utf-8")
         (root / "crypto-review" / "__pycache__").mkdir()
         (root / "crypto-review" / "__pycache__" / "x.pyc").write_bytes(b"")
         self.out = self.repo.project / "built"
@@ -195,6 +201,34 @@ class BuildPlugin(unittest.TestCase):
         self.assertIn("claude plugin install manoj-security@manoj-claude-skills", readme)
         self.assertIn("Also included, as files those skills read (not listed as skills): `agent-evals`", readme)
         self.assertGreaterEqual(len(readme.split()), 40, "the plugin directory needs 40 words")
+
+    def test_copies_templates_and_icon_outside_claude_plugin(self):
+        root = self.repo.root
+        (root / "templates").mkdir()
+        (root / "templates" / "artifact-cleanup.yml").write_text("x", encoding="utf-8")
+        manifest = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        manifest["icon"] = "./assets/icon.png"
+        (root / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (root / "assets").mkdir()
+        (root / "assets" / "icon.png").write_bytes(b"png")
+        si.build_plugin(root, "core", self.out)
+        self.assertTrue((self.out / "templates" / "artifact-cleanup.yml").is_file())
+        self.assertTrue((self.out / "assets" / "icon.png").is_file())
+        readme = (self.out / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("beside `manoj-core`", readme)
+        self.assertIn("/plugin install manoj-core@manoj-claude-skills", readme)
+
+    def test_refuses_a_plugin_whose_skills_read_missing_paths(self):
+        (self.repo.root / "owasp-top10" / "SKILL.md").write_text(
+            "Read ${CLAUDE_SKILL_DIR}/../efficiency.md first.\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "owasp-top10/SKILL.md: \\$\\{CLAUDE_SKILL_DIR\\}/../efficiency.md"):
+            si.build_plugin(self.repo.root, "security", self.out)
+
+    def test_siblings_are_followed_transitively(self):
+        (self.repo.root / "agent-evals" / "SKILL.md").write_text(
+            "Uses ${CLAUDE_SKILL_DIR}/../pr-review/references/x.md\n", encoding="utf-8")
+        self.assertEqual(si.siblings(self.repo.root, "crypto-review", si.skill_names(self.repo.root)),
+                         ["agent-evals", "pr-review"])
 
     def test_siblings_only_names_real_other_skills(self):
         self.assertEqual(si.siblings(self.repo.root, "crypto-review", si.skill_names(self.repo.root)),

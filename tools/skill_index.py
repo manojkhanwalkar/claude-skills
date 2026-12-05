@@ -132,8 +132,8 @@ def check_marketplace(root: Path, index: dict) -> list[str]:
         data = json.loads((root / MARKETPLACE).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return [f"{MARKETPLACE}: missing or not valid JSON, so the category plugins can't be listed"]
-    entries = {p.get("name"): p for p in data.get("plugins", []) if isinstance(p, dict)} \
-        if isinstance(data, dict) else {}
+    plugins = data.get("plugins") if isinstance(data, dict) else None
+    entries = {p.get("name"): p for p in (plugins if isinstance(plugins, list) else []) if isinstance(p, dict)}
     found = []
     for category in index["categories"]:
         name = plugin_name(category)
@@ -276,6 +276,8 @@ def profile(root: Path, project: Path, chosen: list[str], mode: str, shared: boo
 
 
 SHARED_DOCS = ("CONVENTIONS.md", "AUDIT-CONTRACT.md", "efficiency.md", "LICENSE", "NOTICE")
+SHARED_DIRS = ("templates",)  # files skills tell the user to copy (javatopython-converter: artifact-cleanup.yml)
+SKILL_DIR_PATH = re.compile(r"\$\{CLAUDE_SKILL_DIR\}/\.\./([A-Za-z0-9_./-]*[A-Za-z0-9_-])")
 COPIED_FIELDS = ("version", "author", "homepage", "repository", "license", "documentationUrl", "supportUrl",
                  "privacyPolicyUrl", "icon")
 MARKETPLACE_REPO = "manojkhanwalkar/claude-skills"
@@ -290,11 +292,29 @@ def plugin_name(category: str) -> str:
 
 
 def siblings(root: Path, skill: str, skills: list[str]) -> list[str]:
-    """Other skills whose files this skill's Markdown reads through ${CLAUDE_SKILL_DIR}/../<skill>/."""
-    found = set()
-    for md in sorted((root / skill).rglob("*.md")):
-        found.update(m for m in SIBLING.findall(md.read_text(encoding="utf-8")) if m in skills and m != skill)
+    """Other skills whose files this skill's Markdown reads through ${CLAUDE_SKILL_DIR}/../<skill>/,
+    followed transitively (a sibling's own siblings are needed too)."""
+    found, todo = set(), [skill]
+    while todo:
+        current = todo.pop()
+        for md in sorted((root / current).rglob("*.md")):
+            for name in SIBLING.findall(md.read_text(encoding="utf-8")):
+                if name in skills and name != skill and name not in found:
+                    found.add(name)
+                    todo.append(name)
     return sorted(found)
+
+
+def unresolved(out: Path) -> list[str]:
+    """${CLAUDE_SKILL_DIR}/../<path> references in a built plugin's skills that point at nothing in it."""
+    missing = []
+    for md in sorted(out.glob("*/**/*.md")):
+        if md.relative_to(out).parts[0].startswith("."):
+            continue
+        for rel in SKILL_DIR_PATH.findall(md.read_text(encoding="utf-8")):
+            if not (out / rel).exists():
+                missing.append(f"{md.relative_to(out)}: ${{CLAUDE_SKILL_DIR}}/../{rel}")
+    return sorted(set(missing))
 
 
 def plugin_manifest(root: Path, index: dict, category: str) -> dict:
@@ -326,10 +346,14 @@ def build_plugin(root: Path, category: str, out: Path) -> list[str]:
     for name in SHARED_DOCS:
         if (root / name).is_file():
             shutil.copy2(root / name, out / name)
+    for name in SHARED_DIRS:
+        if (root / name).is_dir():
+            shutil.copytree(root / name, out / name, ignore=IGNORED)
     manifest = plugin_manifest(root, index, category)
     (out / ".claude-plugin").mkdir()
     icon = manifest.get("icon")
     if isinstance(icon, str) and (root / icon).is_file():
+        (out / icon).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root / icon, out / icon)
     (out / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
                                                         encoding="utf-8")
@@ -339,18 +363,24 @@ def build_plugin(root: Path, category: str, out: Path) -> list[str]:
               f"[{manifest.get('repository', 'the skills repository')}]({manifest.get('repository', '')}) "
               "by `tools/skill_index.py build-plugin`; change the skills there, not here.", "",
               "Skills: " + ", ".join(f"`{s}`" for s in listed) + ".", "",
-              "Install it beside the core category (pull request review, CI and merge upkeep), from the "
-              "marketplace that lists every category:", "", "```bash",
+              ("Install it from the marketplace that lists every category:" if category == "core" else
+               "Install it beside `manoj-core` (pull request review, CI and merge upkeep), from the "
+               "marketplace that lists every category:"), "", "```bash",
               f"claude plugin marketplace add {MARKETPLACE_REPO}",
               f"claude plugin install {manifest['name']}@{MARKETPLACE_NAME}", "```", "",
               "Or in a session: "
-              f"`/plugin install {manifest['name']} --marketplace {MARKETPLACE_REPO}`. "
+              f"`/plugin marketplace add {MARKETPLACE_REPO}`, then "
+              f"`/plugin install {manifest['name']}@{MARKETPLACE_NAME}`. Its skills are run as "
+              f"`/{manifest['name']}:<skill>`. "
               "Enable it per project with `enabledPlugins` in `.claude/settings.json` so each project lists "
               "only the skills it uses."]
     if extra:
         readme += ["", "Also included, as files those skills read (not listed as skills): "
                    + ", ".join(f"`{s}`" for s in extra) + "."]
     (out / "README.md").write_text("\n".join(readme) + "\n", encoding="utf-8")
+    missing = unresolved(out)
+    if missing:
+        raise ValueError(f"{out}: paths its skills read are not in the plugin:\n" + "\n".join(missing))
     return sorted(p.name for p in out.iterdir())
 
 
