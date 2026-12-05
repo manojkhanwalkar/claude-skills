@@ -24,6 +24,8 @@ with a MAJOR.MINOR.PATCH `version`, and its `skills` list names every skill dire
 entries ("source": "./") then include one with its `name`, all carry that `name`, and no `skills` or `strict: false` (with a plugin.json,
 an entry's skills are appended to the manifest's, and `strict: false` beside them is a load conflict).
 Without a plugin.json, the `skills` lists of the marketplace's root entries are checked the same way.
+And for the skill index (tools/skills-index.json, when present): every skill is in exactly one category
+(skill_index.check_index).
 
 Warnings (printed, never failing): a description over LISTING_BUDGET characters, the per-skill share
 that keeps the whole skill listing within Claude Code's budget.
@@ -43,6 +45,8 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import yaml
+
+import skill_index
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 MAX_NAME = 64
@@ -365,6 +369,8 @@ def validate(root: Path) -> list[str]:
     problems += check_marketplace(root, [d.name for d in dirs])
     problems += check_links(root / "README.md", root) if (root / "README.md").exists() else []
     problems += check_private(root)
+    # This repository ships the index beside the tool; a repository without the tool needs no index.
+    problems += skill_index.problems(root, required=(root / "tools" / "skill_index.py").is_file())
     return problems
 
 

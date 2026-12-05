@@ -28,6 +28,29 @@ Installed skills are namespaced by the plugin: run `/manoj-skills:pr-review 30` 
 
 License: [Apache 2.0](LICENSE) (see also [NOTICE](NOTICE)). Support: [GitHub issues](https://github.com/manojkhanwalkar/claude-skills/issues).
 
+### Loading only what a project needs
+
+Claude Code lists every skill's name in every session and, within the listing's budget, its description: about 8,200 description characters for the 44 skills. [tools/skills-index.json](tools/skills-index.json) puts each skill in one category:
+
+| Category | Skills | Description characters |
+|---|---|---|
+| `core` (always on) | PR flow and upkeep: pr-review, fix-ci, post-merge-sync, test-gen, documenter, deep-review and others | about 1,900 |
+| `security` | audits, compliance, accessibility, threat-model, service-auth, crypto-review | about 1,700 |
+| `quality` | design, performance, concurrency, APIs, resilience, docs, observability, e2e, SLOs | about 2,400 |
+| `agents` | agent-builder, agent-evals, mcp-builder, mcp-apps-ui, llm-cost-optimizer, paper-to-prototype | about 1,100 |
+| `build` | spec-author, ports, emulator fidelity | about 700 |
+| `maintenance` | token-efficiency-review, skill-routing-check | about 400 |
+
+For a clone in `~/.claude/skills`, give each project a profile: the always-on and chosen categories stay listed in full, and the rest are listed **by name only**, so they cost a few words each and can still be invoked (pr-review and deep-review call skills from every category):
+
+```bash
+python3 ~/.claude/skills/tools/skill_index.py profile /path/to/project --categories security,agents
+python3 ~/.claude/skills/tools/skill_index.py profile /path/to/project --reset      # undo
+python3 ~/.claude/skills/tools/skill_index.py list                                 # the categories
+```
+
+It writes `skillOverrides` into the project's `.claude/settings.local.json` (`--shared` writes the committed `settings.json`): `"on"` for kept skills, so a hide set in another settings file doesn't linger, and `"name-only"` for the rest. Every other setting and any skill it doesn't index are left alone. **Your own entries win:** it records what it wrote in `~/.claude/skill-profiles/` (outside the project), keeps any entry you set yourself, for example through `/skills`, and lists it (`--force` replaces them); `--reset` removes only what it wrote. `--dry-run` prints the result instead. When it creates `settings.local.json` in a repository that doesn't ignore it, it says so, so the file isn't committed by accident. `--mode off` hides a category completely, which also stops orchestrators from calling those skills: use it only for categories a project never needs. `skillOverrides` doesn't apply to plugin installs; per-category plugins are planned.
+
 ### Claude plugin directory
 
 The plugin is prepared for [Anthropic's plugin directory](https://claude.ai/directory) (`manoj-skills`, submitted from the repository root, tracking `master`); [docs/DIRECTORY-SUBMISSION.md](docs/DIRECTORY-SUBMISSION.md) has the pre-submission checklist, the portal steps and which skills work where. The skills are built for Claude Code: claude.ai and Cowork load them, but most need git, the GitHub CLI (`gh`), a shell and a local checkout, which only Claude Code has.
@@ -221,6 +244,7 @@ Every pull request to this repo must pass these checks before it can merge; `mas
 | Check | What it enforces |
 |---|---|
 | Validate skills | Each `SKILL.md` has strict-YAML frontmatter with only upload-accepted keys; `name` equals its folder, uses lowercase letters, digits and hyphens (64 at most) and avoids "claude" and "anthropic"; the description is at most 1024 characters with no `<` or `>` and has an `Args` part (over 200 characters, the listing budget, is a warning); relative links and quoted `references/`, `scripts/` and `~/.claude/skills/` paths resolve inside the repo; no tracked file names a private project (a hashed denylist; hyphens, underscores and dots inside a name are ignored); this README has the skill's row and a change-log row naming it; `.claude-plugin/plugin.json` has a semver `version` and lists every skill folder exactly once as `./<dir>`, so a new skill can't ship uninstallable, and the marketplace entry defers to it (same name, no skills list, default `strict`); `claude plugin validate --strict .` (the Claude Code CLI pinned by version and sha512 in `ci.yml`; raise the pin, at least two weeks old, at each deep review) passes; a PR that changes what the plugin ships (anything outside `README.md`, `docs/`, `tools/` and `.github/`) raises `version`; a `SKILL.md` runs bundled files through `${CLAUDE_SKILL_DIR}` (which must resolve) and never names the clone path `~/.claude/skills/`, which a plugin install doesn't have |
+| Skill index | Every skill is in exactly one category of `tools/skills-index.json` (part of Validate skills) |
 | Script tests | Every bundled script's unit tests run under coverage, failing below 95% (98% today) or when a folder of Python code has no `test_*.py` beside it |
 | CodeQL | Static analysis of the Python scripts and the workflows |
 | Dependency review | Fails a PR that adds a dependency with a high or critical vulnerability |
@@ -244,6 +268,7 @@ Every merged pull request, newest merge first.
 
 | Date | PR | Change |
 |---|---|---|
+| 2026-12-05 | [#95](https://github.com/manojkhanwalkar/claude-skills/pull/95) | Skill index: `tools/skills-index.json` puts every skill in one of six categories (core always on, security, quality, agents, build, maintenance); `tools/skill_index.py profile` writes per-project `skillOverrides` so a clone install lists only a project's categories in full and the rest by name only (still invocable), with `--reset`, `--dry-run`, `--shared` and `--mode off`; the validator fails when a skill is in no category or in two. Category plugins for marketplace installs are a later change (they need the root plugin.json moved into marketplace.json). |
 | 2026-12-05 | [#94](https://github.com/manojkhanwalkar/claude-skills/pull/94) | Add skill-routing-check, llm-cost-optimizer, slo-runbook, crypto-review and mcp-apps-ui (plugin 1.10.0). crypto-review's `--pqc` mode inventories quantum-vulnerable RSA, DH and ECC, migrates what the repository controls to ML-KEM, ML-DSA and hybrid `X25519MLKEM768` TLS with round-trip, known-answer and negative tests, and ships through `pr-review` (`references/pqc.md`: standards, timelines, platform support, patterns). pr-review runs `crypto-review --diff --report-only` on crypto changes; owasp-top10's A04 and threat-model point to `--pqc`. |
 | 2026-12-05 | [#93](https://github.com/manojkhanwalkar/claude-skills/pull/93) | Add threat-model, service-auth, observability, e2e-harness and paper-to-prototype (plugin 1.9.0): design-time threat modelling into spec NFRs; authentication for users, services and agents with negative tests; OpenTelemetry traces across HTTP, A2A and MCP with masked logs and GenAI spans; a local Compose stack with AWS Emulator and journey tests; and paper-to-prototype experiments with one reproduced claim. Audit contract lists the three new followers and their hand-offs. |
 | 2026-12-05 | [#92](https://github.com/manojkhanwalkar/claude-skills/pull/92) | `efficiency.md` row 19: routine main sessions on Sonnet, Opus for design and whole-codebase reviews; pr-review runs a small PR's self-review and security checks in an Opus subagent when the session is on Sonnet (plugin 1.8.5) |
