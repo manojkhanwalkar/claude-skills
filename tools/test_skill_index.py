@@ -264,7 +264,7 @@ class Profile(unittest.TestCase):
         real = self.repo.project / "dotfiles" / "settings.local.json"
         real.parent.mkdir()
         real.write_text("{\"model\": \"x\"}", encoding="utf-8")
-        os.chmod(real, 0o640)
+        os.chmod(real, 0o400)
         link = self.repo.settings_path()
         link.parent.mkdir()
         link.symlink_to(real)
@@ -272,11 +272,11 @@ class Profile(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertEqual(json.loads(real.read_text(encoding="utf-8"))["model"], "x")
         self.assertIn("skillOverrides", json.loads(real.read_text(encoding="utf-8")))
-        self.assertEqual(stat.S_IMODE(real.stat().st_mode), 0o640)
+        self.assertEqual(stat.S_IMODE(real.stat().st_mode), 0o400)
 
-    def test_new_file_gets_readable_mode(self):
+    def test_new_file_is_private(self):
         self.repo.run()
-        self.assertEqual(stat.S_IMODE(self.repo.settings_path().stat().st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE(self.repo.settings_path().stat().st_mode), 0o600)
 
     def test_write_failure_leaves_no_temp_file(self):
         target = self.repo.project / "out.json"

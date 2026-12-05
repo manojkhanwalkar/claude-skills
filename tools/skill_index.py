@@ -173,15 +173,17 @@ def read_json(path: Path, what: str) -> dict:
 
 
 def write_json(path: Path, data: dict) -> None:
-    """Write JSON atomically, through a symlink to its target, keeping an existing file's mode."""
+    """Write JSON atomically, through a symlink to its target. An existing file keeps its mode; a new
+    one is private (0600, from mkstemp), as suits a settings file."""
     target = path.resolve() if path.is_symlink() else path
     target.parent.mkdir(parents=True, exist_ok=True)
-    mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o644
+    mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else None
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-        os.chmod(tmp, mode)
+        if mode is not None:
+            os.chmod(tmp, mode)
         os.replace(tmp, target)
     except BaseException:
         os.unlink(tmp)
