@@ -2,6 +2,9 @@
 
 import io
 import json
+import os
+import stat
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -20,12 +23,12 @@ INDEX = {
 
 
 class Repo:
-    """A throwaway skills repository with an index and a project folder beside it."""
+    """A throwaway skills repository with an index, a project folder and a records folder."""
 
     def __init__(self, skills=("pr-review", "owasp-top10", "crypto-review", "agent-evals"), index=INDEX):
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name) / "skills"
-        self.project = Path(self._tmp.name) / "project"
+        base = Path(self._tmp.name)
+        self.root, self.project, self.records = base / "skills", base / "project", base / "records"
         self.project.mkdir(parents=True)
         for name in skills:
             (self.root / name).mkdir(parents=True)
@@ -38,8 +41,21 @@ class Repo:
     def write_index(self, index, raw=None):
         (self.root / si.INDEX).write_text(raw if raw is not None else json.dumps(index), encoding="utf-8")
 
+    def settings_path(self, name="settings.local.json"):
+        return self.project / ".claude" / name
+
     def settings(self, name="settings.local.json"):
-        return json.loads((self.project / ".claude" / name).read_text(encoding="utf-8"))
+        return json.loads(self.settings_path(name).read_text(encoding="utf-8"))
+
+    def write_settings(self, data, name="settings.local.json"):
+        path = self.settings_path(name)
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def run(self, categories=(), mode="name-only", shared=False, reset=False, dry_run=False, force=False):
+        return si.profile(self.root, self.project, list(categories), mode, shared, reset, dry_run, force,
+                          records=self.records)
 
     def close(self):
         self._tmp.cleanup()
@@ -53,9 +69,11 @@ class IndexChecks(unittest.TestCase):
     def test_good_index_has_no_problems(self):
         self.assertEqual(si.problems(self.repo.root), [])
 
-    def test_no_index_means_nothing_to_check(self):
+    def test_no_index_is_fine_unless_required(self):
         (self.repo.root / si.INDEX).unlink()
         self.assertEqual(si.problems(self.repo.root), [])
+        self.assertEqual(si.problems(self.repo.root, required=True),
+                         [f"{si.INDEX}: not found (every skill must be in a category)"])
 
     def test_skill_names_skips_folders_without_skill_md(self):
         self.assertNotIn("not-a-skill", si.skill_names(self.repo.root))
@@ -97,9 +115,15 @@ class IndexChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not found"):
             si.load_index(self.repo.root)
 
+    def test_profile_refuses_a_broken_index(self):
+        index = {"categories": {"core": {"description": "x", "always": True}}}
+        self.repo.write_index(index)
+        with self.assertRaisesRegex(ValueError, "the skill index has problems"):
+            self.repo.run()
+
     def test_real_index_covers_this_repository(self):
         root = Path(__file__).resolve().parent.parent
-        self.assertEqual(si.problems(root), [])
+        self.assertEqual(si.problems(root, required=True), [])
 
 
 class Overrides(unittest.TestCase):
@@ -112,28 +136,57 @@ class Overrides(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown categories: nope"):
             si.overrides(INDEX, ["nope"], "off")
 
-    def test_apply_keeps_other_keys_and_unindexed_skills(self):
-        settings = {"model": "x", "skillOverrides": {"my-own-skill": "off", "agent-evals": "on"}}
-        wanted = si.overrides(INDEX, [], "off")
-        got = si.apply_profile(settings, wanted, reset=False)
+    def test_writes_on_explicitly_and_keeps_other_keys(self):
+        wanted = si.overrides(INDEX, ["security"], "off")
+        settings = {"model": "x", "skillOverrides": {"unindexed": "off"}}
+        got, owned, kept = si.apply_profile(settings, wanted, {}, reset=False, force=False)
         self.assertEqual(got["model"], "x")
-        self.assertEqual(got["skillOverrides"], {"agent-evals": "off", "crypto-review": "off",
-                                                 "my-own-skill": "off", "owasp-top10": "off"})
-        self.assertEqual(settings["skillOverrides"]["agent-evals"], "on", "input is not mutated")
+        self.assertEqual(got["skillOverrides"], {"agent-evals": "off", "crypto-review": "on", "owasp-top10": "on",
+                                                 "pr-review": "on", "unindexed": "off"})
+        self.assertEqual(owned, wanted)
+        self.assertEqual(kept, [])
+        self.assertEqual(settings["skillOverrides"], {"unindexed": "off"}, "input is not mutated")
 
-    def test_reset_removes_only_managed_entries(self):
+    def test_user_entries_are_kept_unless_forced(self):
+        wanted = si.overrides(INDEX, ["security"], "name-only")
+        settings = {"skillOverrides": {"owasp-top10": "off", "agent-evals": "user-invocable-only"}}
+        got, owned, kept = si.apply_profile(settings, wanted, {}, reset=False, force=False)
+        self.assertEqual(got["skillOverrides"]["owasp-top10"], "off")
+        self.assertEqual(got["skillOverrides"]["agent-evals"], "user-invocable-only")
+        self.assertEqual(sorted(kept), ["agent-evals=user-invocable-only", "owasp-top10=off"])
+        self.assertNotIn("owasp-top10", owned)
+        got, owned, kept = si.apply_profile(settings, wanted, {}, reset=False, force=True)
+        self.assertEqual(got["skillOverrides"]["owasp-top10"], "on")
+        self.assertEqual(kept, [])
+
+    def test_entry_the_tool_wrote_is_updated(self):
+        wanted = si.overrides(INDEX, ["agents"], "name-only")
+        settings = {"skillOverrides": {"agent-evals": "name-only"}}
+        got, owned, kept = si.apply_profile(settings, wanted, {"agent-evals": "name-only"}, False, False)
+        self.assertEqual(got["skillOverrides"]["agent-evals"], "on")
+        self.assertEqual(kept, [])
+
+    def test_entry_changed_by_the_user_after_the_tool_is_theirs(self):
+        wanted = si.overrides(INDEX, ["agents"], "name-only")
+        settings = {"skillOverrides": {"agent-evals": "off"}}
+        got, _, kept = si.apply_profile(settings, wanted, {"agent-evals": "name-only"}, False, False)
+        self.assertEqual(got["skillOverrides"]["agent-evals"], "off")
+        self.assertEqual(kept, ["agent-evals=off"])
+
+    def test_reset_removes_only_recorded_entries(self):
         wanted = si.overrides(INDEX, [], "name-only")
-        settings = si.apply_profile({"skillOverrides": {"mine": "off"}}, wanted, reset=False)
-        self.assertEqual(si.apply_profile(settings, wanted, reset=True), {"skillOverrides": {"mine": "off"}})
-        self.assertEqual(si.apply_profile({"skillOverrides": {"agent-evals": "off"}}, wanted, reset=True), {})
-
-    def test_all_on_writes_no_overrides(self):
-        wanted = si.overrides(INDEX, ["security", "agents"], "off")
-        self.assertEqual(si.apply_profile({}, wanted, reset=False), {})
+        settings = {"skillOverrides": {"agent-evals": "name-only", "owasp-top10": "off", "mine": "off"}}
+        recorded = {"agent-evals": "name-only", "owasp-top10": "name-only"}
+        got, owned, _ = si.apply_profile(settings, wanted, recorded, reset=True, force=False)
+        self.assertEqual(got["skillOverrides"], {"mine": "off", "owasp-top10": "off"})
+        self.assertEqual(owned, {})
+        got, _, _ = si.apply_profile({"skillOverrides": {"agent-evals": "name-only"}}, wanted,
+                                     {"agent-evals": "name-only"}, reset=True, force=False)
+        self.assertEqual(got, {})
 
     def test_bad_existing_overrides(self):
         with self.assertRaisesRegex(ValueError, "not an object"):
-            si.apply_profile({"skillOverrides": []}, {}, reset=False)
+            si.apply_profile({"skillOverrides": []}, {}, {}, reset=False, force=False)
 
 
 class Profile(unittest.TestCase):
@@ -141,46 +194,89 @@ class Profile(unittest.TestCase):
         self.repo = Repo()
         self.addCleanup(self.repo.close)
 
-    def test_writes_local_settings(self):
-        out = si.profile(self.repo.root, self.repo.project, ["agents"], "name-only", False, False, False)
-        self.assertIn("2 skills listed in full, 2 set to name-only", out)
+    def test_writes_local_settings_and_record(self):
+        out = self.repo.run(["agents"])
+        self.assertIn("2 skills set on, 2 set to name-only", out)
         self.assertEqual(self.repo.settings()["skillOverrides"],
-                         {"crypto-review": "name-only", "owasp-top10": "name-only"})
+                         {"agent-evals": "on", "crypto-review": "name-only", "owasp-top10": "name-only",
+                          "pr-review": "on"})
+        record = si.record_path(self.repo.settings_path(), self.repo.records)
+        self.assertEqual(json.loads(record.read_text(encoding="utf-8"))["owasp-top10"], "name-only")
+
+    def test_rerun_with_other_categories_updates_own_entries(self):
+        self.repo.run(["agents"])
+        self.repo.run(["security"])
+        got = self.repo.settings()["skillOverrides"]
+        self.assertEqual(got["owasp-top10"], "on")
+        self.assertEqual(got["agent-evals"], "name-only")
+
+    def test_manual_entry_is_kept_and_reported(self):
+        self.repo.write_settings({"skillOverrides": {"owasp-top10": "off"}})
+        out = self.repo.run(["security"])
+        self.assertIn("kept your own settings (use --force to replace): owasp-top10=off", out)
+        self.assertEqual(self.repo.settings()["skillOverrides"]["owasp-top10"], "off")
+        self.repo.run(["security"], force=True)
+        self.assertEqual(self.repo.settings()["skillOverrides"]["owasp-top10"], "on")
 
     def test_shared_and_existing_file_merge(self):
-        path = self.repo.project / ".claude" / "settings.json"
-        path.parent.mkdir()
-        path.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]}}), encoding="utf-8")
-        si.profile(self.repo.root, self.repo.project, [], "off", True, False, False)
+        self.repo.write_settings({"permissions": {"allow": ["Bash(ls)"]}}, name="settings.json")
+        self.repo.run([], mode="off", shared=True)
         got = self.repo.settings("settings.json")
         self.assertEqual(got["permissions"], {"allow": ["Bash(ls)"]})
         self.assertEqual(got["skillOverrides"]["agent-evals"], "off")
 
     def test_dry_run_writes_nothing(self):
-        out = si.profile(self.repo.root, self.repo.project, [], "name-only", False, False, True)
+        out = self.repo.run(dry_run=True)
         self.assertIn("(dry run)", out)
         self.assertIn('"agent-evals": "name-only"', out)
         self.assertFalse((self.repo.project / ".claude").exists())
+        self.assertFalse(self.repo.records.exists())
 
-    def test_reset(self):
-        si.profile(self.repo.root, self.repo.project, [], "name-only", False, False, False)
-        out = si.profile(self.repo.root, self.repo.project, [], "name-only", False, True, False)
-        self.assertIn("removed this tool's skillOverrides", out)
-        self.assertEqual(self.repo.settings(), {})
+    def test_reset_removes_own_entries_and_record(self):
+        self.repo.write_settings({"skillOverrides": {"mine": "off"}})
+        self.repo.run()
+        out = self.repo.run(reset=True)
+        self.assertIn("removed the entries this tool wrote", out)
+        self.assertEqual(self.repo.settings(), {"skillOverrides": {"mine": "off"}})
+        self.assertFalse(si.record_path(self.repo.settings_path(), self.repo.records).exists())
 
-    def test_bad_settings_file(self):
-        path = self.repo.project / ".claude" / "settings.local.json"
-        path.parent.mkdir()
+    def test_bad_settings_and_record_files(self):
+        path = self.repo.write_settings({})
         path.write_text("{oops", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "not valid JSON"):
-            si.profile(self.repo.root, self.repo.project, [], "off", False, False, False)
+            self.repo.run()
         path.write_text("[]", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "not a JSON object"):
-            si.profile(self.repo.root, self.repo.project, [], "off", False, False, False)
+        with self.assertRaisesRegex(ValueError, "the settings file is not a JSON object"):
+            self.repo.run()
+        path.write_text("{}", encoding="utf-8")
+        record = si.record_path(path, self.repo.records)
+        record.parent.mkdir(parents=True)
+        record.write_text("[]", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "the profile record is not a JSON object"):
+            self.repo.run()
 
     def test_missing_project(self):
+        self.repo.project.rmdir()
         with self.assertRaisesRegex(ValueError, "not a folder"):
-            si.profile(self.repo.root, self.repo.project / "nope", [], "off", False, False, False)
+            self.repo.run()
+
+    def test_symlinked_settings_file_is_written_through(self):
+        real = self.repo.project / "dotfiles" / "settings.local.json"
+        real.parent.mkdir()
+        real.write_text("{\"model\": \"x\"}", encoding="utf-8")
+        os.chmod(real, 0o640)
+        link = self.repo.settings_path()
+        link.parent.mkdir()
+        link.symlink_to(real)
+        self.repo.run()
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(json.loads(real.read_text(encoding="utf-8"))["model"], "x")
+        self.assertIn("skillOverrides", json.loads(real.read_text(encoding="utf-8")))
+        self.assertEqual(stat.S_IMODE(real.stat().st_mode), 0o640)
+
+    def test_new_file_gets_readable_mode(self):
+        self.repo.run()
+        self.assertEqual(stat.S_IMODE(self.repo.settings_path().stat().st_mode), 0o644)
 
     def test_write_failure_leaves_no_temp_file(self):
         target = self.repo.project / "out.json"
@@ -188,6 +284,25 @@ class Profile(unittest.TestCase):
             with self.assertRaises(OSError):
                 si.write_json(target, {"a": 1})
         self.assertEqual(list(self.repo.project.iterdir()), [])
+
+    def test_git_hint_when_the_new_file_is_not_ignored(self):
+        # Isolate from the machine's git config and default excludes file (~/.config/git/ignore).
+        env = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+               "XDG_CONFIG_HOME": str(self.repo.records.parent / "xdg"), "HOME": str(self.repo.records.parent)}
+        patcher = patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        subprocess.run(["git", "init", "-q", str(self.repo.project)], check=True)
+        out = self.repo.run()
+        self.assertIn("note: git doesn't ignore .claude/settings.local.json", out)
+        (self.repo.project / ".gitignore").write_text(".claude/settings.local.json\n", encoding="utf-8")
+        self.repo.settings_path().unlink()
+        self.assertNotIn("note:", self.repo.run())
+
+    def test_git_ignored_outside_git_and_on_errors(self):
+        self.assertIsNone(si.git_ignored(self.repo.project, self.repo.settings_path()))
+        with patch("skill_index.subprocess.run", side_effect=OSError("no git")):
+            self.assertIsNone(si.git_ignored(self.repo.project, self.repo.settings_path()))
 
 
 class CommandLine(unittest.TestCase):
@@ -198,7 +313,7 @@ class CommandLine(unittest.TestCase):
     def run_main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = si.main(list(argv), root=self.repo.root)
+            code = si.main(list(argv), root=self.repo.root, records=self.repo.records)
         return code, out.getvalue(), err.getvalue()
 
     def test_list(self):
@@ -207,24 +322,34 @@ class CommandLine(unittest.TestCase):
         self.assertIn("core (always on): pr-review", out)
         self.assertIn("security: owasp-top10, crypto-review", out)
 
-    def test_check_ok_and_failing(self):
+    def test_check_ok_failing_and_missing(self):
         self.assertEqual(self.run_main("check")[0], 0)
         (self.repo.root / "stray").mkdir()
         (self.repo.root / "stray" / "SKILL.md").write_text("x", encoding="utf-8")
         code, out, _ = self.run_main("check")
         self.assertEqual(code, 1)
         self.assertIn("skill stray is in no category", out)
+        (self.repo.root / si.INDEX).unlink()
+        code, out, _ = self.run_main("check")
+        self.assertEqual(code, 1)
+        self.assertIn("not found", out)
 
     def test_profile(self):
         code, out, _ = self.run_main("profile", str(self.repo.project), "--categories", "security, agents",
                                      "--dry-run")
         self.assertEqual(code, 0)
-        self.assertIn("4 skills listed in full, 0 set to name-only", out)
+        self.assertIn("4 skills set on, 0 set to name-only", out)
 
-    def test_error_exit_code(self):
+    def test_value_error_exit_code(self):
         code, _, err = self.run_main("profile", str(self.repo.project), "--categories", "nope")
         self.assertEqual(code, 2)
         self.assertIn("unknown categories", err)
+
+    def test_os_error_exit_code(self):
+        with patch("skill_index.write_json", side_effect=PermissionError("read-only")):
+            code, _, err = self.run_main("profile", str(self.repo.project))
+        self.assertEqual(code, 2)
+        self.assertIn("read-only", err)
 
 
 if __name__ == "__main__":

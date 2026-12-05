@@ -30,7 +30,7 @@ License: [Apache 2.0](LICENSE) (see also [NOTICE](NOTICE)). Support: [GitHub iss
 
 ### Loading only what a project needs
 
-Claude Code lists every installed skill's description in every session: about 8,200 characters for the 44 skills. [tools/skills-index.json](tools/skills-index.json) puts each skill in one category:
+Claude Code lists every skill's name in every session and, within the listing's budget, its description: about 8,200 description characters for the 44 skills. [tools/skills-index.json](tools/skills-index.json) puts each skill in one category:
 
 | Category | Skills | Description characters |
 |---|---|---|
@@ -49,7 +49,7 @@ python3 ~/.claude/skills/tools/skill_index.py profile /path/to/project --reset  
 python3 ~/.claude/skills/tools/skill_index.py list                                 # the categories
 ```
 
-It writes `skillOverrides` into the project's `.claude/settings.local.json` (`--shared` writes the committed `settings.json`), leaving every other setting and any skill it doesn't index alone; `--dry-run` prints the result instead. `--mode off` hides a category completely, which also stops orchestrators from calling those skills: use it only for categories a project never needs. `skillOverrides` doesn't apply to plugin installs; per-category plugins are planned.
+It writes `skillOverrides` into the project's `.claude/settings.local.json` (`--shared` writes the committed `settings.json`): `"on"` for kept skills, so a hide set in another settings file doesn't linger, and `"name-only"` for the rest. Every other setting and any skill it doesn't index are left alone. **Your own entries win:** it records what it wrote in `~/.claude/skill-profiles/` (outside the project), keeps any entry you set yourself, for example through `/skills`, and lists it (`--force` replaces them); `--reset` removes only what it wrote. `--dry-run` prints the result instead. When it creates `settings.local.json` in a repository that doesn't ignore it, it says so, so the file isn't committed by accident. `--mode off` hides a category completely, which also stops orchestrators from calling those skills: use it only for categories a project never needs. `skillOverrides` doesn't apply to plugin installs; per-category plugins are planned.
 
 ### Claude plugin directory
 

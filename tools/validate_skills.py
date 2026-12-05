@@ -369,7 +369,8 @@ def validate(root: Path) -> list[str]:
     problems += check_marketplace(root, [d.name for d in dirs])
     problems += check_links(root / "README.md", root) if (root / "README.md").exists() else []
     problems += check_private(root)
-    problems += skill_index.problems(root)
+    # This repository ships the index beside the tool; a repository without the tool needs no index.
+    problems += skill_index.problems(root, required=(root / "tools" / "skill_index.py").is_file())
     return problems
 
 

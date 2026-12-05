@@ -71,6 +71,19 @@ class ValidateSkillsTest(unittest.TestCase):
         self.repo.readme("good-skill")
         self.assertEqual([], self.problems())
 
+    def test_skill_index_is_checked_when_the_repository_ships_the_tool(self):
+        self.repo.skill("good-skill")
+        self.repo.skill("other-skill")
+        self.repo.readme("good-skill", "other-skill")
+        tools = self.repo.root / "tools"
+        tools.mkdir()
+        (tools / "skill_index.py").write_text("", encoding="utf-8")
+        self.assertIn("tools/skills-index.json: not found (every skill must be in a category)", self.problems())
+        (tools / "skills-index.json").write_text(json.dumps({"categories": {
+            "core": {"description": "x", "skills": ["good-skill"]}}}), encoding="utf-8")
+        self.assertIn("tools/skills-index.json: skill other-skill is in no category (add it to one)",
+                      self.problems())
+
     def test_names_must_be_lowercase_hyphenated_and_match_the_directory(self):
         self.repo.skill("bad_name", GOOD.format(name="bad_name"))
         self.repo.skill("upper", GOOD.format(name="Upper"))
