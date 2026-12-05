@@ -1,0 +1,21 @@
+{
+  "name": "manoj-maintenance",
+  "displayName": "Manoj Skills: maintenance",
+  "description": "Keeping the skills themselves cheap and well routed. The maintenance part of manoj-skills; install the categories a project needs.",
+  "version": "1.11.0",
+  "author": {
+    "name": "Manoj Khanwalkar",
+    "url": "https://github.com/manojkhanwalkar"
+  },
+  "homepage": "https://github.com/manojkhanwalkar/claude-skills",
+  "repository": "https://github.com/manojkhanwalkar/claude-skills",
+  "license": "Apache-2.0",
+  "documentationUrl": "https://github.com/manojkhanwalkar/claude-skills#readme",
+  "supportUrl": "https://github.com/manojkhanwalkar/claude-skills/issues",
+  "privacyPolicyUrl": "https://github.com/manojkhanwalkar/claude-skills#privacy-and-data-handling",
+  "icon": "./.claude-plugin/icon.png",
+  "skills": [
+    "./token-efficiency-review",
+    "./skill-routing-check"
+  ]
+}
