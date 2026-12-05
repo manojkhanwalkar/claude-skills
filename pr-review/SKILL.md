@@ -54,7 +54,7 @@ Who reviews depends on the PR:
 - **250 or more changed lines:** one independent agent runs the review and the security checks in one pass.
 - **Smaller:** you review it yourself, with the same checklist and the same security checks.
 
-**250 or more changed lines: one agent, one pass.** Start one subagent, with the strongest model, that did not write the code; it runs the checklist below and the security checks in one pass, reports and doesn't edit. Read `references/independent-review.md` now for what to give it (the bug pass through `/code-review high`, the called skills, the review rules) and its return format.
+**250 or more changed lines: one agent, one pass.** Start one subagent, with the strongest model at high effort (this pass gates the merge), that did not write the code; it runs the checklist below and the security checks in one pass, reports and doesn't edit. Read `references/independent-review.md` now for what to give it (the bug pass through `/code-review high`, the called skills, the review rules) and its return format.
 
 **Under 250 changed lines: self-review.** These PRs get no independent subagent and no re-check rounds, and the walkthrough was skipped in Phase 1. Review the PR yourself against the checklist below, rereading it as a demanding outsider would. Run the security checks in the same sitting. Mark the findings table "Self-review (small PR, N lines)". Everything else still applies: the fixes with tests, green CI, the findings table, and no merge with an open Critical, High or Medium finding. After the fixes, count the lines again as in Phase 1 step 6, before `documenter` runs. A PR that grew to 250 or more gets the walkthrough and the independent pass.
 

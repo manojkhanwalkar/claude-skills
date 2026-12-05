@@ -199,6 +199,22 @@ class UsageReportTest(unittest.TestCase):
         self.assertNotIn("## Skill listing", u.markdown(u.report(u.Stats(), self.since, 5)))
         self.assertIn("(40,000 at 1M; 1.0% of the window)", text)
 
+    def test_agent_tokens_by_model_and_escalations(self):
+        agents = [{"model": "claude-opus-5-5", "in": 60, "out": 15, "description": "Review PR 3"},
+                  {"model": "claude-sonnet-5-5", "in": 20, "out": 5, "description": "Escalated: fix CI on PR 4"},
+                  {"model": "", "in": 0, "out": 0, "description": "Watch CI"}]
+        self.assertEqual({"claude-opus-5-5": {"tokens": 75, "share": 0.75},
+                          "claude-sonnet-5-5": {"tokens": 25, "share": 0.25},
+                          "unknown": {"tokens": 0, "share": 0.0}}, u.agent_models(agents))
+        self.assertEqual({"unknown": {"tokens": 0, "share": 0}}, u.agent_models([agents[2]]))
+        stats = u.Stats()
+        stats.agents = {str(i): dict(a, cached=0, written=0) for i, a in enumerate(agents)}
+        r = u.report(stats, self.since, 5)
+        self.assertEqual(1, r["escalations"])
+        self.assertIn("- Agent tokens by model: claude-opus-5-5 75%, claude-sonnet-5-5 25%, unknown 0%; "
+                      "escalated agents: 1", u.markdown(r))
+        self.assertIn("- Agent tokens by model: none; escalated agents: 0", u.markdown(u.report(u.Stats(), self.since, 5)))
+
     def test_listing_share_reads_the_settings_fraction(self):
         settings = self.root / "settings.json"
         self.assertEqual(0.01, u.listing_share(self.root / "missing.json"))
