@@ -75,6 +75,8 @@ Read by `java-style` Phase 2. Replace every `<…-version>` with the release pic
           <arg>--should-stop=ifError=FLOW</arg>
           <arg>-Xplugin:ErrorProne</arg>
         </compilerArgs>
+        <!-- After Phase 4 clears the Error Prone warnings, so new ones fail the build: -->
+        <failOnWarning>true</failOnWarning>
         <annotationProcessorPaths>
           <path>
             <groupId>com.google.errorprone</groupId>
@@ -121,6 +123,11 @@ checkstyle {
 
 dependencies {
     errorprone("com.google.errorprone:error_prone_core:<error-prone-version>")
+}
+
+// After Phase 4 clears the Error Prone warnings, so new ones fail the build:
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.add("-Werror")
 }
 ```
 

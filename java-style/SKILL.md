@@ -40,7 +40,7 @@ Read `references/setup.md` now. It has the Maven and Gradle snippets.
 
 1. **Spotless** with `googleJavaFormat()` (the default style, not AOSP), `removeUnusedImports()`, and import order left to google-java-format. Bind `spotless:check` to `verify` (Maven) or `check` (Gradle).
 2. **Checkstyle** with the bundled `google_checks.xml` (`configLocation` = `google_checks.xml`). Fail the build: `failOnViolation` true and `violationSeverity` = `warning`, because google_checks reports at warning level.
-3. **Error Prone** through the compiler plugin (Maven: `-XDcompilePolicy=simple`, `--should-stop=ifError=FLOW`, `-Xplugin:ErrorProne` and the `--add-exports`/`--add-opens` flags; Gradle: the `net.ltgt.errorprone` plugin). Errors fail the build; warnings are reported and fixed in Phase 4. Keep every annotation processor the project already uses in `annotationProcessorPaths`, since setting it turns off discovery on the classpath.
+3. **Error Prone** through the compiler plugin (Maven: `-XDcompilePolicy=simple`, `--should-stop=ifError=FLOW`, `-Xplugin:ErrorProne` and the `--add-exports`/`--add-opens` flags; Gradle: the `net.ltgt.errorprone` plugin). Errors fail the build. Warnings don't by default, so once Phase 4 has cleared them, make them fail too: `<failOnWarning>true</failOnWarning>` in the compiler plugin (Gradle: `options.compilerArgs.add("-Werror")`), in its own commit. Without it a new Error Prone warning lands silently and the gate only covers Checkstyle and formatting. If a warning can't be fixed yet, suppress it where it occurs with a reason (`@SuppressWarnings("<CheckName>") // <why>`) rather than leaving the gate off. Keep every annotation processor the project already uses in `annotationProcessorPaths`, since setting it turns off discovery on the classpath.
 4. **CI:** the existing build workflow already runs `verify` or `check`, so the gate comes for free. Otherwise add the step to it rather than a new workflow, and keep actions SHA-pinned. A project with no CI at all: the build is the gate for now, and setting up CI is a separate change; say so in the report.
 5. **Editor:** an `.editorconfig` with 2-space indent and a 100-column limit for Java, so editors match the formatter.
 
@@ -76,7 +76,7 @@ The gate enforces every rule from the setup PR on, so a Low still has to be fixe
 
 The contract's table, one row per rule (counts before and after, files touched), plus:
 
-- **Setup:** the tools and versions added, and the CI step that gates them (or "no CI: the build gates").
+- **Setup:** the tools and versions added, the CI step that gates them (or "no CI: the build gates"), and that Error Prone warnings fail the build.
 - **Baseline and final** violation counts by tool, and the tests and coverage before and after.
 - **Needs a decision:** API renames (with their suppressions), formatter replacement, large Javadoc gaps for `documenter`.
 
