@@ -39,6 +39,7 @@
         "concurrency-audit",
         "api-audit",
         "java-modernizer",
+        "java-style",
         "ui-optimizer",
         "dynamodb-optimizer",
         "resiliency",

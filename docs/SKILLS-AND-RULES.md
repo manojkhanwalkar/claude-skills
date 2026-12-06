@@ -1,6 +1,6 @@
 # Skills and working rules
 
-A guided tour of this repository for someone meeting it for the first time: what the 44 skills are, how to install them, how they fit together, and the working rules they enforce.
+A guided tour of this repository for someone meeting it for the first time: what the 45 skills are, how to install them, how they fit together, and the working rules they enforce.
 
 - [Why this exists](#why-this-exists)
 - [Install](#install)
@@ -13,7 +13,7 @@ A guided tour of this repository for someone meeting it for the first time: what
 
 ## Why this exists
 
-This is a set of 44 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
+This is a set of 45 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
 
 The skills exist to make a few habits automatic, whoever (or whatever) writes the code:
 
@@ -114,6 +114,7 @@ Improving a codebase rather than a single change, in small steps verified by the
 | `concurrency-audit` | Finds data races, check-then-act, deadlocks, lost interrupts, leaked executors and virtual-thread pitfalls, proves each with a stress test, and fixes it with the simplest correct construct. |
 | `api-audit` | Checks REST/JSON APIs: methods and status codes, RFC 9457 errors, validation, pagination, compatibility, idempotency, ETags and object-level authorization; fixes what doesn't break clients. |
 | `java-modernizer` | Moves Java code to the features of the JDK it builds for (records, pattern matching, text blocks, `java.time`) and off deprecated APIs; plans JDK upgrades. |
+| `java-style` | Applies the Google Java Style Guide with google-java-format, Checkstyle `google_checks` and Error Prone, gated in the build, and fixes violations one rule per commit. |
 | `ui-optimizer` | Speeds up a web UI: flags heavy images and blocking code, loads above-the-fold content first and lazy-loads the rest, and proves each fix with Lighthouse; can add Lighthouse CI budgets. |
 | `dynamodb-optimizer` | Reviews how code uses DynamoDB: scans that should be queries, unused indexes, hot keys, dropped batch items, TTL mistakes and capacity cost. |
 | `resiliency` | Adds timeouts on every outbound call, retries with backoff and jitter only when safe, and rate and concurrency limits. Owns the checklist the other skills cite. |
