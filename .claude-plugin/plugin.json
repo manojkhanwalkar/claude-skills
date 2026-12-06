@@ -2,7 +2,7 @@
   "name": "manoj-build",
   "displayName": "Manoj Skills: build",
   "description": "Specs, ports and emulator fidelity. The build part of manoj-skills; install the categories a project needs.",
-  "version": "1.12.0",
+  "version": "1.12.1",
   "author": {
     "name": "Manoj Khanwalkar",
     "url": "https://github.com/manojkhanwalkar"
