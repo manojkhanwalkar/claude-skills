@@ -59,10 +59,13 @@ DIRECTIVE = re.compile(
     r"|@(?:Router|Param|Success|Failure|Summary|Description|Tags|Accept|Produce|Security|ID)\b")
 
 
+GIT_TIMEOUT_S = 120  # per git call; in a partial clone `git show` can fetch over the network
+
+
 def git(repo, *args):
-    """Run git in repo and return its stdout; raise CalledProcessError on failure."""
+    """Run git in repo and return its stdout; raise CalledProcessError on failure or TimeoutExpired."""
     return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace").stdout
+                          text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S).stdout
 
 
 def changed_files(repo, start):
@@ -229,9 +232,12 @@ def main(argv):
     except subprocess.CalledProcessError as e:
         print(f"error: {e.stderr.strip() or 'not a commit: ' + args.start}", file=sys.stderr)
         return 2
+    except subprocess.TimeoutExpired:
+        print(f"error: git did not answer within {GIT_TIMEOUT_S}s", file=sys.stderr)
+        return 2
     try:
         count, failures, others = check(repo, args.start)
-    except (subprocess.CalledProcessError, OSError) as e:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
         # An error, not a verdict: exit 2, so a caller never reads a crash (exit 1) as FAIL or retries it as one.
         reason = (e.stderr or "").strip() if isinstance(e, subprocess.CalledProcessError) else str(e)
         print(f"error: could not check the changes: {reason or e}", file=sys.stderr)

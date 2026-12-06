@@ -78,6 +78,7 @@ QUOTED = re.compile(r"(\"[^\"]{6,}\"|'[^']{6,}')")
 GENERIC_MIN_ENTROPY = 3.5
 PLACEHOLDER = re.compile(r"(?i)(example|placeholder|changeme|dummy|xxxx|your[_-]|<|\$\{|\{\{|\$\(|%\()")
 SHORT = 20  # values shorter than this get no visible prefix
+GIT_TIMEOUT_S = 120  # each short git call (rev-parse, show); the history stream itself is unbounded
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -161,9 +162,13 @@ def unquote_path(raw: str) -> str:
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    """One short git command. Bounded by GIT_TIMEOUT_S: in a partial clone `git show` can fetch the
+    blob over the network, and a hung fetch must end the scan with an error, not stall it."""
     try:
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
-                              errors="replace", check=False)
+                              errors="replace", check=False, timeout=GIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired as error:
+        raise ScanError(f"git {args[0]} timed out after {GIT_TIMEOUT_S}s") from error
     except OSError as error:
         raise ScanError(f"cannot run git: {error}") from error
 

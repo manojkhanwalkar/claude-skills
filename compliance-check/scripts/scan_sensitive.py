@@ -87,10 +87,12 @@ def normalise(line: str) -> str:
     return CAMEL.sub("_", line).lower()
 
 
-# Logger names, also with leading underscores (self._logger) and Kotlin's lambda form.
+# Logger names, also with leading underscores (self._logger: "_" passes the lookbehind) and Kotlin's
+# lambda form. No "_*" before the name and one whitespace run per gap: both made a long run of
+# underscores or spaces quadratic.
 LOG_CALL = re.compile(
-    r"(?<![A-Za-z0-9])_*(log(ger)?|LOG|LOGGER|console|logging|Log|slf4j|print(ln|f)?|System\.(out|err))"
-    r"\s*(\.\s*\w+)?\s*[({]",
+    r"(?<![A-Za-z0-9])(log(ger)?|LOG|LOGGER|console|logging|Log|slf4j|print(ln|f)?|System\.(out|err))"
+    r"\s*(\.\s*\w+\s*)?[({]",
 )
 SENSITIVE_NAME = re.compile(
     r"(ssn|social_?security|tax_?id|\btin\b|\bpan\b|card_?number|cc_?num|account_?number|"

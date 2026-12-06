@@ -31,6 +31,7 @@ Standard library only. Reads files as data; never executes or imports them.
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import os
 import re
@@ -87,19 +88,23 @@ def attrs(text: str) -> dict:
     return found
 
 
-def line_of(text: str, pos: int) -> int:
-    return text.count("\n", 0, pos) + 1
+def liner(text: str):
+    """A line-number lookup for many positions in one text: the newlines are found once, then each
+    lookup is a binary search (counting newlines per hit rescanned the text: 40 s on a 2 MB file)."""
+    newlines = [m.start() for m in re.finditer("\n", text)]
+    return lambda pos: bisect.bisect_left(newlines, pos) + 1
 
 
 def scan_markup(path: str, text: str) -> list[Hit]:
     """Leads from <img>, <iframe> and <script> tags; capitalised framework components are skipped in component files."""
     hits = []
     components = path.lower().endswith(COMPONENT_FILES)
+    line_at = liner(text)
     for m in TAG.finditer(text):
         if components and m.group(1)[0].isupper():
             continue  # a framework component such as next/script <Script> or <Img>, not the HTML tag
         name, a = m.group(1).lower(), attrs(m.group(2))
-        line = line_of(text, m.start())
+        line = line_at(m.start())
         if name == "img":
             if "width" not in a or "height" not in a:
                 hits.append(Hit(path, line, "img-no-size", "add width and height (or aspect-ratio) to reserve space"))
@@ -116,16 +121,18 @@ def scan_markup(path: str, text: str) -> list[Hit]:
 
 def scan_style(path: str, text: str) -> list[Hit]:
     pattern = PRE_IMPORT if path.lower().endswith((".scss", ".sass", ".less")) else CSS_IMPORT
-    hits = [Hit(path, line_of(text, m.start()), "css-import", "inline it in the build or use <link>")
+    line_at = liner(text)
+    hits = [Hit(path, line_at(m.start()), "css-import", "inline it in the build or use <link>")
             for m in pattern.finditer(text)]
     for m in FONT_FACE.finditer(text):
         if "font-display" not in m.group(1).lower():
-            hits.append(Hit(path, line_of(text, m.start()), "font-display", "add font-display: swap (or optional)"))
+            hits.append(Hit(path, line_at(m.start()), "font-display", "add font-display: swap (or optional)"))
     return hits
 
 
 def scan_script(path: str, text: str) -> list[Hit]:
-    return [Hit(path, line_of(text, m.start()), "whole-library",
+    line_at = liner(text)
+    return [Hit(path, line_at(m.start()), "whole-library",
                 f"import only what is used from {m.group(1) or m.group(2)}")
             for m in WHOLE_LIB.finditer(text)]
 

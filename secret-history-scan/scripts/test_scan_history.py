@@ -414,6 +414,23 @@ class ScanHistoryTest(unittest.TestCase):
         finally:
             scan_history.subprocess.Popen = real_popen
 
+    def test_a_hung_git_call_is_an_error(self):
+        real = scan_history.subprocess.run
+        seen = {}
+
+        def hang(*a, **k):
+            seen["timeout"] = k.get("timeout")
+            raise subprocess.TimeoutExpired(a[0], k.get("timeout"))
+
+        scan_history.subprocess.run = hang
+        try:
+            code, _, err = self.run_main(str(self.repo))
+        finally:
+            scan_history.subprocess.run = real
+        self.assertEqual(code, 2)
+        self.assertEqual(seen["timeout"], scan_history.GIT_TIMEOUT_S)
+        self.assertIn("timed out", err)
+
     def test_cli_exit_codes_and_output(self):
         script = Path(scan_history.__file__)
         cmd = [sys.executable, "-I", str(script), str(self.repo), "--key-file", str(self.key_path)]

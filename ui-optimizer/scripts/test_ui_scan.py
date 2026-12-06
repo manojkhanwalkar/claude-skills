@@ -54,6 +54,14 @@ class MarkupTest(unittest.TestCase):
         self.assertEqual(kinds('<img (load)="x width" src=a loading=lazy height=1>'), ["img-no-size"])
         self.assertEqual(kinds('<img src=a width=1 height=1 loading=lazy fetchpriority=high/>'), ["lazy-and-high"])
 
+    def test_many_hits_in_a_big_file_stay_fast_with_right_lines(self):
+        # Line numbers were counted from the file's start per hit: 40 s for this 1.6 MB file.
+        import time
+        start = time.monotonic()
+        hits = u.scan_markup("a.html", '<img src=a.png width=1 height=1>\n' * 50_000)
+        self.assertLess(time.monotonic() - start, 8)
+        self.assertEqual((len(hits), hits[0].line, hits[-1].line), (50_000, 1, 50_000))
+
     def test_markup_not_scanned_in_plain_scripts(self):
         self.assertEqual(kinds('const s = "<img src=a>";', "a.js"), [])
 

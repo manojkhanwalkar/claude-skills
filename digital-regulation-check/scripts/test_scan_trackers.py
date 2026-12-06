@@ -63,6 +63,14 @@ class LineTest(unittest.TestCase):
         self.assertEqual(hits("<script " * 200_000), [])
         self.assertLess(time.monotonic() - start, 5)
 
+    def test_many_script_tags_stay_fast_with_right_lines(self):
+        # Line numbers were counted from the file's start per tag: 24 s for a 1.8 MB file.
+        import time
+        start = time.monotonic()
+        tags = list(t.scan_scripts("a.html", '<script src="//a.example/x.js"></script>\n' * 40_000))
+        self.assertLess(time.monotonic() - start, 8)
+        self.assertEqual((len(tags), tags[0].line, tags[-1].line), (80_000, 1, 40_000))
+
     def test_plain_code_no_hits(self):
         self.assertEqual(hits("const total = items.reduce((a, b) => a + b, 0);", "a.js"), [])
 
