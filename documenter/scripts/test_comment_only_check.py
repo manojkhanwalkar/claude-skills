@@ -256,7 +256,7 @@ class MainTest(RepoTest):
         try:
             code, out, err = self.run_main(start, "--repo", self.repo)
         finally:
-            os.chmod(path, 0o644)
+            os.chmod(path, 0o600)  # owner-only is enough to clean up
         self.assertEqual((code, out), (2, ""))
         self.assertIn("could not check the changes", err)
 
