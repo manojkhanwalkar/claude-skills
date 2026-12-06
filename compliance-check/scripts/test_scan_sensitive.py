@@ -89,6 +89,14 @@ class FieldAndLogTest(unittest.TestCase):
         self.assertEqual(kinds('logger.info { "email $email" }', "A.kt"), ["log-pii"])
         self.assertEqual(kinds("catalog.find(email)", "a.py"), [])
 
+    def test_long_underscore_and_space_runs_scan_in_linear_time(self):
+        # A separator line of underscores, or a logger name followed by padding, was quadratic.
+        import time
+        for line in ["_" * 60_000, "log" + " " * 60_000 + "x"]:
+            start = time.monotonic()
+            self.assertEqual(kinds(line), [])
+            self.assertLess(time.monotonic() - start, 5)
+
 
 class FileWalkTest(unittest.TestCase):
     def setUp(self):

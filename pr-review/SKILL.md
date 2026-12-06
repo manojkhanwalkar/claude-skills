@@ -92,6 +92,7 @@ Checklist: read every changed file in full, not only the hunks.
   - performance: no N+1 or chatty remote calls, scans or unbounded reads on request paths, unbounded memory or caches, expensive objects built per request, blocking on event loops;
   - concurrency: no unguarded shared mutable state, check-then-act, swallowed `InterruptedException`, leaked executors, blocking inside async stages;
   - API: status codes, error format, validation, and no silent breaking change (High for a private or public API).
+- **Agent behaviour:** at any size, in a project with an eval suite, when the diff changes prompts, tools, graph nodes, parsers, the model or its settings, or the golden files, run `agent-evals --diff origin/<base> --report-only` (the deterministic suite; never `--live`), returning `rows`. A golden answer changed without a stated reason is a finding.
 
 For each finding record:
 - `file:line`;

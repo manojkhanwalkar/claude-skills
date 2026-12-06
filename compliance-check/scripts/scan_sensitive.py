@@ -87,10 +87,12 @@ def normalise(line: str) -> str:
     return CAMEL.sub("_", line).lower()
 
 
-# Logger names, also with leading underscores (self._logger) and Kotlin's lambda form.
+# Logger names, also with leading underscores (self._logger: "_" passes the lookbehind) and Kotlin's
+# lambda form. No "_*" before the name and one whitespace run per gap: both made a long run of
+# underscores or spaces quadratic.
 LOG_CALL = re.compile(
-    r"(?<![A-Za-z0-9])_*(log(ger)?|LOG|LOGGER|console|logging|Log|slf4j|print(ln|f)?|System\.(out|err))"
-    r"\s*(\.\s*\w+)?\s*[({]",
+    r"(?<![A-Za-z0-9])(log(ger)?|LOG|LOGGER|console|logging|Log|slf4j|print(ln|f)?|System\.(out|err))"
+    r"\s*(\.\s*\w+\s*)?[({]",
 )
 SENSITIVE_NAME = re.compile(
     r"(ssn|social_?security|tax_?id|\btin\b|\bpan\b|card_?number|cc_?num|account_?number|"
@@ -115,6 +117,7 @@ TEST_PATH = re.compile(
 
 
 class Hit(NamedTuple):
+    """One lead: the file, the 1-based line, the kind, a masked detail, and whether the path is a test path."""
     path: str
     line: int
     kind: str
@@ -166,6 +169,10 @@ def pan_hits(line: str) -> Iterator[tuple[str, str]]:
 
 
 def scan_line(path: str, lineno: int, line: str) -> Iterator[Hit]:
+    """Leads on one line: card numbers, SSNs, sensitive authentication data and logged sensitive fields.
+
+    Values are masked in the detail, never printed in full.
+    """
     for kind, detail in pan_hits(line):
         yield Hit(path, lineno, kind, detail)
     for m in SSN.finditer(line):
@@ -206,6 +213,7 @@ def iter_files(roots: list[str]) -> Iterator[str]:
 
 
 def scan_file(path: str) -> Iterator[Hit]:
+    """Leads for one file, tagged in_test for test paths; nothing for skipped suffixes, non-regular, oversized or binary files."""
     if path.lower().endswith(SKIP_SUFFIXES):
         return
     try:
@@ -229,6 +237,12 @@ def scan_file(path: str) -> Iterator[Hit]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Scan the paths (or the --files-from list, default the current directory), print each lead and return 0.
+
+    An empty --files-from list scans nothing.
+
+    The lead count goes to stderr; leads are plain lines or JSON lines with --json.
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", help="files or directories (default .)")
     ap.add_argument("--files-from", metavar="FILE", help="read paths, one per line ('-' for stdin)")

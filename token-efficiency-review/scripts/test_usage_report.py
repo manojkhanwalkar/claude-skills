@@ -146,6 +146,13 @@ class UsageReportTest(unittest.TestCase):
         self.assertFalse(u.is_poll("gh run watch 42"))
         self.assertFalse(u.is_poll("grep sleep notes.txt"))
         self.assertTrue(u.is_poll("make && sleep 5"))
+        self.assertTrue(u.is_poll("cd repo\n  sleep 30\ngh pr view 3"))   # a later line of a script
+
+    def test_polling_check_is_linear_in_blank_lines(self):
+        import time
+        start = time.perf_counter()
+        self.assertFalse(u.is_poll("\n" * 200_000 + "echo done"))
+        self.assertLess(time.perf_counter() - start, 2)   # quadratic took 6.4 s for 20,000 lines
 
     def test_helpers(self):
         self.assertEqual(0, u.result_chars(None))

@@ -50,6 +50,19 @@ class AuditTest(unittest.TestCase):
     def test_gaps(self):
         self.assertEqual(spec_ids.audit("- **FR-1: a**\n- **FR-4: b**\n").gaps, {"FR": [2, 3]})
 
+    def test_a_long_gap_is_one_range_and_one_problem(self):
+        # ids that embed a big number listed about 18,000 "missing" ids before
+        report = spec_ids.audit("- **ISO-9001: a**\n- **ISO-27001: b**\n- **ISO-27003: c**\n")
+        self.assertEqual(report.gaps, {"ISO": ["9002-27000", 27002]})
+        self.assertEqual(report.problems(), 2)
+        self.assertIn("ISO: 9002-27000, 27002", spec_ids.render(report))
+
+    def test_gap_list_limit_is_the_boundary(self):
+        limit = spec_ids.GAP_LIST_LIMIT
+        self.assertEqual(spec_ids.missing_numbers({1, limit + 2}), list(range(2, limit + 2)))
+        self.assertEqual(spec_ids.missing_numbers({1, limit + 3}), [f"2-{limit + 2}"])
+        self.assertEqual(spec_ids.missing_numbers({7}), [])
+
     def test_families_filter(self):
         report = spec_ids.audit(SPEC, families={"BR"})
         self.assertEqual(dict(report.order), {"BR": ["2"]})

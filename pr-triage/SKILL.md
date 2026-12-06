@@ -41,7 +41,7 @@ For each repository:
    if out=$(gh api 'repos/<r>/dependabot/alerts?state=open&per_page=100' --paginate --slurp 2>/dev/null); then
      printf '%s' "$out" | jq 'add // [] | map({severity: .security_advisory.severity, package: .dependency.package.name, ghsa: .security_advisory.ghsa_id})'
    else echo "dependabot alerts: off or not visible"; fi
-   if out=$(gh api 'repos/<r>/secret-scanning/alerts?state=open&per_page=100' --paginate --slurp 2>/dev/null); then
+   if out=$(gh api 'repos/<r>/secret-scanning/alerts?state=open&hide_secret=true&per_page=100' --paginate --slurp 2>/dev/null); then
      printf '%s' "$out" | jq 'add // [] | length'
    else echo "secret scanning: off or not visible"; fi
    ```
@@ -97,7 +97,7 @@ With `--apply`, ask the user which numbered actions to carry out (all, a list, o
    - **In a clone:** `git ls-remote --exit-code origin refs/heads/<b>`. Exit 2 means the branch is already gone (often `post-merge-sync` or `--delete-branch` removed it): report it and skip. Any other non-zero exit is an error: skip and report. On exit 0, its first field must equal the recorded SHA; then delete atomically, so a push since the check makes it fail instead of losing work: `git push --force-with-lease=<b>:<recorded sha> origin --delete <b>`.
    - **Without a clone:** re-read the SHA (`gh api repos/<r>/branches/<b> --jq .commit.sha`; a 404 means already gone), compare it with the recorded one, then `gh api -X DELETE repos/<r>/git/refs/heads/<b>`. A small window remains between the check and the delete, so prefer the clone path when one exists.
    - **"Needs a decision" branches** are deleted only after a per-branch confirmation, and only from a clone, with their extra commits saved first: `git format-patch origin/<default>..origin/<b> -o <scratchpad>/<b>-unmerged/`. Without a clone, list them and skip.
-6. **Worktrees and local branches**, in local clones only (a cleanup agent, if one is used, starts with `model: sonnet`). First `cd` to the main worktree (the first entry of `git worktree list`). Skip and report every locked worktree. For each other candidate `<wt>`:
+6. **Worktrees and local branches**, in local clones only (a cleanup agent, if one is used, starts with `model: haiku` at low effort: `efficiency.md` row 9). First `cd` to the main worktree (the first entry of `git worktree list`). Skip and report every locked worktree. For each other candidate `<wt>`:
    - **Archive** uncommitted work into the session's scratchpad: `git -C <wt> diff` and `git -C <wt> diff --cached` as patch files, and the untracked files with `git -C <wt> ls-files -o --exclude-standard -z | tar -C <wt> --null -T - -czf <archive>.tgz`. List the archived file names; never print their contents (they may include `.env` files or keys).
    - **Ask** before going on if that work looks like a real change that never reached a PR (new code or tests, not build output).
    - **Remove** it with `git worktree remove <wt>` (`--force` only after archiving, and never twice to override a lock), then `git worktree prune`.

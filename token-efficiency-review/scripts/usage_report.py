@@ -30,7 +30,10 @@ from pathlib import Path
 
 # Polling the anti-pattern way: a sleep, or a checks call that doesn't wait by itself. A single
 # `gh pr checks --watch` in the background is the recommended pattern and is not counted.
-SLEEP = re.compile(r"(^|[;&|]\s*)sleep\b")          # sleep as a command, not `grep sleep`
+# sleep as a command on any line, not `grep sleep`; [ \t]* (not \s*) so blank lines can't make it
+# quadratic. A line of a heredoc or a multi-line message that starts with "sleep" also counts: rare,
+# and accepted as a slight overcount.
+SLEEP = re.compile(r"(^[ \t]*|[;&|][ \t]*)sleep\b", re.M)
 CHECKS = re.compile(r"\bgh (pr|run) checks\b")        # `gh run watch` waits by itself
 PROGRAM = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,19}$")
 SLASH = re.compile(r"<command-name>/?([A-Za-z0-9:_-]{1,64})</command-name>")   # a typed /command
@@ -107,6 +110,7 @@ def parse_time(value) -> datetime | None:
 
 
 class Stats:
+    """Totals gathered over all transcripts: main-conversation tokens, per-agent usage, models, tool calls and result sizes, polls, compactions, skills and API errors."""
     def __init__(self) -> None:
         self.sessions: set[str] = set()
         self.main_in = self.main_out = self.main_cached = self.main_written = 0
@@ -122,11 +126,18 @@ class Stats:
 
 
 def read_transcript(path: Path, since: datetime, stats: Stats, agent: dict | None) -> None:
+    """Add one transcript file's messages since a time to stats (main-conversation totals, or the agent dict when it is a subagent's file)."""
     with path.open(encoding="utf-8", errors="replace") as lines:
         _read_lines(lines, since, stats, agent, path)
 
 
 def _read_lines(lines, since: datetime, stats: Stats, agent: dict | None, path: Path) -> None:
+    """Add the transcript lines since a time to stats, or to the agent dict for a subagent's lines.
+
+    Unparseable lines and lines without a timestamp are skipped. One API response can span several lines
+    that repeat its usage, so it is counted once. Tool results are matched to their calls by id. Only
+    sizes, names and counts are kept, never message text.
+    """
     names: dict[str, tuple[str, str]] = {}
     counted: set[str] = set()      # one API response is split over several lines that repeat its usage
     for line in lines:
@@ -200,6 +211,7 @@ def _read_lines(lines, since: datetime, stats: Stats, agent: dict | None, path: 
 
 
 def collect(projects: Path, since: datetime) -> Stats:
+    """Read every session and its subagent transcripts under the projects folder; agents with no tokens are left out."""
     stats = Stats()
     for project in sorted(p for p in projects.iterdir() if p.is_dir()):
         for session in sorted(project.glob("*.jsonl")):
@@ -282,6 +294,7 @@ def agent_models(agents: list[dict]) -> dict:
 
 
 def report(stats: Stats, since: datetime, top: int, listing: dict | None = None) -> dict:
+    """The report as a JSON-ready dict: token totals, agent share and models, tool and result sizes (top N), skills, and the skill listing."""
     agents = sorted(stats.agents.values(), key=lambda a: a["in"] + a["out"], reverse=True)
     agent_total = sum(a["in"] + a["out"] for a in agents)
     main_total = stats.main_in + stats.main_out
@@ -317,6 +330,7 @@ def report(stats: Stats, since: datetime, top: int, listing: dict | None = None)
 
 
 def markdown(r: dict) -> str:
+    """The report dict rendered as Markdown."""
     errors = ", ".join(f"{k} {n}" for k, n in r["api_errors"].items()) or "none"
     out = [f"# Token usage since {r['since']}", "", f"Generated {r['generated']}.", "",
            f"- Sessions: {r['sessions']}; compactions: {r['compactions']}; API errors: {errors}",
@@ -356,6 +370,7 @@ def since_from(args) -> datetime:
 
 
 def main(argv: list[str]) -> int:
+    """Print the report as Markdown (JSON with --json) and return 0, or 1 when the transcripts folder is missing."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--projects", default=str(Path.home() / ".claude" / "projects"))
     parser.add_argument("--since", help="ISO date or time (a time without a zone is UTC); default --days ago")

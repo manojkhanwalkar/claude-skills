@@ -96,6 +96,7 @@ FIRST_PARTY_HOSTS = re.compile(r"//(localhost|127\.0\.0\.1|\[::1\])([:/]|$)")
 
 
 class Hit(NamedTuple):
+    """One lead: the file, the 1-based line, the kind and a short detail."""
     path: str
     line: int
     kind: str
@@ -105,9 +106,11 @@ class Hit(NamedTuple):
 def scan_scripts(path: str, text: str) -> Iterator[Hit]:
     """Third-party <script src> tags, also when the tag spans several lines.
 
-    Finds each "<script" and reads up to the next ">" (bounded), so the cost is
-    linear in the file size whatever the markup looks like.
+    Finds each "<script" and reads up to the next ">" (bounded), and counts newlines
+    from the previous tag on, so the cost is linear in the file size whatever the
+    markup looks like.
     """
+    counted, lineno = 0, 1  # tags come in order, so each newline is counted once
     for m in SCRIPT_OPEN.finditer(text):
         end = text.find(">", m.end(), m.end() + MAX_TAG_CHARS)
         if end < 0:
@@ -117,7 +120,8 @@ def scan_scripts(path: str, text: str) -> Iterator[Hit]:
         if not src or FIRST_PARTY_HOSTS.search(src.group(1)):
             continue
         host = src.group(1).split("//", 1)[1].split("/", 1)[0]
-        lineno = text.count("\n", 0, m.start()) + 1
+        lineno += text.count("\n", counted, m.start())
+        counted = m.start()
         yield Hit(path, lineno, "third-party-script", host)
         if not INTEGRITY.search(tag):
             yield Hit(path, lineno, "no-sri", host)
@@ -173,6 +177,7 @@ def iter_files(roots: list[str]) -> Iterator[str]:
 
 
 def scan_file(path: str) -> Iterator[Hit]:
+    """Leads for one file on disk; nothing for other suffixes, minified scripts, non-regular, oversized or binary files."""
     if not path.lower().endswith(SCAN_SUFFIXES) or path.lower().endswith(".min.js"):
         return
     try:
@@ -197,6 +202,10 @@ def scan_text(path: str, text: str) -> Iterator[Hit]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Scan the paths (or the --files-from list, default the current directory), print each lead and return 0.
+
+    The lead count goes to stderr. An empty --files-from list scans nothing.
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*")
     ap.add_argument("--files-from", metavar="FILE", help="read paths, one per line ('-' for stdin)")

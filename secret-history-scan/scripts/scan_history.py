@@ -57,11 +57,13 @@ KEY_BEGIN = re.compile(r"-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----
 KEY_END = re.compile(r"-----END ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----")
 KEY_MAX_LINES = 200
 
-# "<something>password<something> = value" in code, JSON, YAML or .env form.
-GENERIC = re.compile(
-    r"(?i)([\w.-]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token)[\w.-]*)"
-    r"[\"']?\s*[:=]\s*([\"']?)([^'\"\s,;]{12,})"
-)
+# "<something>password<something> = value" in code, JSON, YAML or .env form. The name is a whole run
+# of name characters (the lookbehind anchors it at the run's start) and is checked for a secret-ish
+# word apart: one pattern with the word between two unbounded runs is quadratic on a long run (a hex
+# blob or minified line), which stalled the scan for minutes per line.
+NAME_ASSIGN = re.compile(r"(?<![\w.-])([\w.-]+)[\"']?\s*[:=]\s*")
+GENERIC_NAME = re.compile(r"(?i)password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token")
+GENERIC_VALUE = re.compile(r"([\"']?)([^'\"\s,;]{12,})")
 NOT_A_SECRET_NAME = re.compile(r"(?i)tokens|tokenizer|token_?(?:type|count|limit|url|endpoint|file|path)")
 CODE_LIKE = re.compile(r"\(|^[A-Za-z_]\w*\.[A-Za-z_]")  # a call, or self.x / os.environ / process.env
 URL_PASSWORD = re.compile(r"(://[^:/\s@]+:)([^@\s/]+)(@)")
@@ -70,18 +72,18 @@ RANDOM_LOOKING = re.compile(r"[A-Za-z0-9_+/=\-]{12,}")
 # in a block are still scanned for other secrets, so a bare token after a stray header is found.
 BASE64_BODY = re.compile(r"^\s*(?:[A-Za-z0-9+/=]+|(?:Proc-Type|DEK-Info|Version|Comment): .*)?\s*$")
 # For the --context view: any assignment to a secret-ish name, whatever the value's length.
-CONTEXT_ASSIGN = re.compile(
-    r"(?i)([\w.-]*(?:pass|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token|credential|pin)[\w.-]*"
-    r"[\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
-)
+CONTEXT_NAME = re.compile(r"(?i)pass|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token|credential|pin")
+CONTEXT_VALUE = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s,;]+")
 QUOTED = re.compile(r"(\"[^\"]{6,}\"|'[^']{6,}')")
 GENERIC_MIN_ENTROPY = 3.5
 PLACEHOLDER = re.compile(r"(?i)(example|placeholder|changeme|dummy|xxxx|your[_-]|<|\$\{|\{\{|\$\(|%\()")
 SHORT = 20  # values shorter than this get no visible prefix
+GIT_TIMEOUT_S = 120  # each short git call (rev-parse, show); the history stream itself is unbounded
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 class ScanError(Exception):
+    """A scan problem the user can fix (bad key file, unreadable path, git failure or timeout); main reports it and exits 2."""
     pass
 
 
@@ -110,6 +112,22 @@ def mask(rule: str, value: str) -> str:
     return f"{value[:4]}…({len(value)} chars)"
 
 
+def assignments(line: str, name: re.Pattern, value: re.Pattern):
+    """Yield (name match, value match) for each assignment whose name matches `name`, left to right.
+
+    Linear in the line's length. After a match the search goes on past its value; otherwise right
+    after the operator, so an assignment inside a value (a URL's ?token=...) is still found.
+    """
+    pos = 0
+    while (match := NAME_ASSIGN.search(line, pos)):
+        found = value.match(line, match.end()) if name.search(match.group(1)) else None
+        if found:
+            yield match, found
+            pos = found.end()
+        else:
+            pos = match.end()
+
+
 def find_in_line(line: str):
     """Yield (rule, value) for each single-line secret on a line."""
     seen = set()
@@ -121,8 +139,8 @@ def find_in_line(line: str):
             if value not in seen:  # an Anthropic key also matches the OpenAI shape
                 seen.add(value)
                 yield rule, value
-    for match in GENERIC.finditer(line):
-        name, quote, value = match.group(1), match.group(2), match.group(3)
+    for match, found in assignments(line, GENERIC_NAME, GENERIC_VALUE):
+        name, quote, value = match.group(1), found.group(1), found.group(2)
         if value in seen or PLACEHOLDER.search(value) or entropy(value) < GENERIC_MIN_ENTROPY:
             continue
         if NOT_A_SECRET_NAME.search(name) or (not quote and CODE_LIKE.search(value)):
@@ -145,9 +163,13 @@ def unquote_path(raw: str) -> str:
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    """One short git command. Bounded by GIT_TIMEOUT_S: in a partial clone `git show` can fetch the
+    blob over the network, and a hung fetch must end the scan with an error, not stall it."""
     try:
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
-                              errors="replace", check=False)
+                              errors="replace", check=False, timeout=GIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired as error:
+        raise ScanError(f"git {args[0]} timed out after {GIT_TIMEOUT_S}s") from error
     except OSError as error:
         raise ScanError(f"cannot run git: {error}") from error
 
@@ -209,6 +231,13 @@ def in_head(repo: Path, path: str, value: str) -> bool:
 
 
 def scan(repo: Path, key: bytes, reflog: bool = False, allowed: frozenset = frozenset()) -> list:
+    """Findings for every secret added anywhere in the history, one per distinct value.
+
+    Each finding holds the rule, a masked form, the keyed fingerprint, the first commit and date that added
+    it, its paths, and in_head (the value is still in HEAD's files). Fingerprints in allowed are skipped.
+    Multi-line private keys are joined into one value. The list is sorted with in-HEAD secrets first.
+    The secret values themselves are dropped before returning.
+    """
     findings: dict = {}
 
     def record(rule, value, commit, date, path, lineno):
@@ -296,7 +325,11 @@ def mask_line(text: str, finding_line: bool = False) -> str:
     """Mask everything on a line that could be a secret, recognised or not."""
     for rule, value in find_in_line(text):
         text = text.replace(value, mask(rule, value))
-    text = CONTEXT_ASSIGN.sub(lambda m: f"{m.group(1)}…({len(m.group(2))} chars)", text)
+    pieces, pos = [], 0
+    for match, found in assignments(text, CONTEXT_NAME, CONTEXT_VALUE):
+        pieces += [text[pos:match.end()], f"…({len(found.group())} chars)"]
+        pos = found.end()
+    text = "".join(pieces) + text[pos:]
     text = URL_PASSWORD.sub(lambda m: f"{m.group(1)}…{m.group(3)}", text)
     # Quoted strings: all of them on the finding's own line, elsewhere any that hold a digit or symbol.
     text = QUOTED.sub(
@@ -338,6 +371,7 @@ def load_key(path: Path) -> bytes:
 
 
 def load_allow(path: str | None) -> frozenset:
+    """The fingerprints listed in an allow-list file (one per line, '#' starts a comment), or none without a file."""
     if not path:
         return frozenset()
     lines = Path(path).read_text().splitlines()
@@ -345,6 +379,7 @@ def load_allow(path: str | None) -> frozenset:
 
 
 def main(argv: list[str]) -> int:
+    """Run the scan or --context, print the findings JSON (or masked context), and return the exit status: 0 none, 1 findings, 2 error."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("repo")
     parser.add_argument("--reflog", action="store_true", help="also scan commits only in the reflog")

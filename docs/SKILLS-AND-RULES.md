@@ -220,6 +220,7 @@ Every PR gets `security-review`. In the same pass, not one agent per check, it a
 | Prompts, model calls, agents, tools, MCP, RAG | `owasp-llm-top10` |
 | Personal, payment or financial data, audit logs | `compliance-check` |
 | Consent, tracking, user rights, AI decisions, EU users | `digital-regulation-check` |
+| Crypto APIs, keys, TLS settings, password hashing, signing or token code | `crypto-review` |
 | User-facing UI | `ada-compatibility` |
 
 A project also gets whole-project audits at milestones: `compliance-check` and `digital-regulation-check` once its first real code lands, `owasp-llm-top10` with its first LLM feature, and `owasp-top10` when it starts handling sensitive data.
@@ -284,7 +285,7 @@ The skills are held to the same process they enforce.
 | Pull requests only | Every skill change is a PR, reviewed and squash-merged to `master`; `master` is protected and requires every check below. |
 | A validator in CI | `tools/validate_skills.py` checks each skill's frontmatter and description length, that links and bundled paths resolve, that the README lists the skill and has a change-log row for it, and that no private project name slips into a tracked file. |
 | Plugin validation | CI runs `claude plugin validate --strict .` with a Claude Code CLI pinned by version and checksum. |
-| Versioning | A PR that changes what the plugin ships raises `version` in `.claude-plugin/plugin.json`, so `claude plugin update` picks it up; CI fails one that forgets. `README.md`, `docs/`, `tools/` and `.github/` are exempt. |
+| Versioning | A PR that changes what the plugin ships raises `version` in `.claude-plugin/plugin.json`, so `claude plugin update` picks it up; CI fails one that forgets. `README.md`, `docs/`, `tools/` (except `tools/skills-index.json` and `tools/skill_index.py`, which the category plugins are built from) and `.github/` are exempt. |
 | Script tests | Every bundled script's unit tests run under a 95% coverage gate. |
 | Security scanning | CodeQL, dependency review and Gitleaks on each PR, plus a weekly scan of the whole history. |
 
