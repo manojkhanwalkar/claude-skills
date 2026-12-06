@@ -58,10 +58,20 @@ class LineTest(unittest.TestCase):
         self.assertEqual([(h.line, h.kind) for h in got], [(2, "third-party-script"), (2, "no-sri")])
 
     def test_unclosed_script_tags_are_linear(self):
+        # Compare growth, not wall-clock time (a fixed limit failed on busy machines): four times
+        # the input takes about 4x as long when the scan is linear, about 16x when it is quadratic.
         import time
-        start = time.monotonic()
-        self.assertEqual(hits("<script " * 200_000), [])
-        self.assertLess(time.monotonic() - start, 5)
+
+        def cost(n):
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                self.assertEqual(hits("<script " * n), [])
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        small, big = cost(12_500), cost(50_000)
+        self.assertLess(big, 8 * small + 0.05)
 
     def test_many_script_tags_stay_fast_with_right_lines(self):
         # Line numbers were counted from the file's start per tag: 24 s for a 1.8 MB file.
