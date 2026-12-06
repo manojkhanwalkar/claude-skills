@@ -55,7 +55,7 @@ Tick every item, or say in the report why it doesn't apply.
 - [ ] New service stopped: the caller fails or degrades as planned, without hanging.
 - [ ] From the cut-over PR on, no shared writes: grep the monolith for the moved tables and repositories; no write path left outside the new service; DB grants enforce it once the data has moved.
 - [ ] One request traced across both services; its correlation ID found in both logs.
-- [ ] Security checks run on the PR through pr-review: security-review plus every check that applies (compliance-check for personal, payment or financial data; owasp-llm-top10, digital-regulation-check, ada-compatibility as their triggers say).
+- [ ] Security checks run on the PR through pr-review: security-review plus every check that applies (compliance-check for personal, payment or financial data; owasp-llm-top10, digital-regulation-check, crypto-review, ada-compatibility as their triggers say in `AUDIT-CONTRACT.md`).
 
 ## Usual mistakes
 

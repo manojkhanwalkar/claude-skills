@@ -2,7 +2,7 @@
   "name": "manoj-quality",
   "displayName": "Manoj Skills: quality",
   "description": "Design, performance, concurrency, APIs, modernization, resilience, docs, observability, end-to-end tests and SLOs. The quality part of manoj-skills; install the categories a project needs.",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "author": {
     "name": "Manoj Khanwalkar",
     "url": "https://github.com/manojkhanwalkar"

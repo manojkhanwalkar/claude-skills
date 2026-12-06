@@ -31,6 +31,7 @@ Standard library only. Reads files as data; never executes or imports them.
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import os
 import re
@@ -67,6 +68,7 @@ WHOLE_LIB = re.compile(
 
 
 class Hit(NamedTuple):
+    """One lead: the file, the 1-based line, the kind and a short detail."""
     path: str
     line: int
     kind: str
@@ -87,19 +89,23 @@ def attrs(text: str) -> dict:
     return found
 
 
-def line_of(text: str, pos: int) -> int:
-    return text.count("\n", 0, pos) + 1
+def liner(text: str):
+    """A line-number lookup for many positions in one text: the newlines are found once, then each
+    lookup is a binary search (counting newlines per hit rescanned the text: 40 s on a 2 MB file)."""
+    newlines = [m.start() for m in re.finditer("\n", text)]
+    return lambda pos: bisect.bisect_left(newlines, pos) + 1
 
 
 def scan_markup(path: str, text: str) -> list[Hit]:
     """Leads from <img>, <iframe> and <script> tags; capitalised framework components are skipped in component files."""
     hits = []
     components = path.lower().endswith(COMPONENT_FILES)
+    line_at = liner(text)
     for m in TAG.finditer(text):
         if components and m.group(1)[0].isupper():
             continue  # a framework component such as next/script <Script> or <Img>, not the HTML tag
         name, a = m.group(1).lower(), attrs(m.group(2))
-        line = line_of(text, m.start())
+        line = line_at(m.start())
         if name == "img":
             if "width" not in a or "height" not in a:
                 hits.append(Hit(path, line, "img-no-size", "add width and height (or aspect-ratio) to reserve space"))
@@ -116,21 +122,24 @@ def scan_markup(path: str, text: str) -> list[Hit]:
 
 def scan_style(path: str, text: str) -> list[Hit]:
     pattern = PRE_IMPORT if path.lower().endswith((".scss", ".sass", ".less")) else CSS_IMPORT
-    hits = [Hit(path, line_of(text, m.start()), "css-import", "inline it in the build or use <link>")
+    line_at = liner(text)
+    hits = [Hit(path, line_at(m.start()), "css-import", "inline it in the build or use <link>")
             for m in pattern.finditer(text)]
     for m in FONT_FACE.finditer(text):
         if "font-display" not in m.group(1).lower():
-            hits.append(Hit(path, line_of(text, m.start()), "font-display", "add font-display: swap (or optional)"))
+            hits.append(Hit(path, line_at(m.start()), "font-display", "add font-display: swap (or optional)"))
     return hits
 
 
 def scan_script(path: str, text: str) -> list[Hit]:
-    return [Hit(path, line_of(text, m.start()), "whole-library",
+    line_at = liner(text)
+    return [Hit(path, line_at(m.start()), "whole-library",
                 f"import only what is used from {m.group(1) or m.group(2)}")
             for m in WHOLE_LIB.finditer(text)]
 
 
 def scan_text(path: str, text: str) -> list[Hit]:
+    """Leads for one text file, from the checks for its suffix (markup, style and script)."""
     lower = path.lower()
     hits: list[Hit] = []
     if lower.endswith(MARKUP):
@@ -215,25 +224,30 @@ def walk(paths: list[str]) -> Iterator[str]:
 
 
 def scan_paths(paths: list[str], max_kib: int = 200, max_svg_kib: int = 50, max_px: int = 2560) -> list[Hit]:
-    """Scan files and directory trees, skipping tests, vendor and build output and anything not a regular file."""
+    """Scan files and directory trees, skipping tests, vendor and build output and anything not a regular
+    file: symlinked files and directories inside a tree too, so a link there can't make the scan read
+    (and print from) a file outside it. A root you name is scanned as given, even when it is a link."""
     hits: list[Hit] = []
     for path in walk(paths):
         rel = os.path.relpath(path)
         if is_test(rel):
             continue
         try:
-            st = os.stat(path)
+            st = os.lstat(path)
         except OSError:
             continue
         if not stat.S_ISREG(st.st_mode):
             continue
         lower = rel.lower()
-        if lower.endswith(RASTER + (".svg",)):
-            with open(path, "rb") as fh:
-                hits += scan_image(rel, st.st_size, fh.read(HEADER_BYTES), max_kib, max_svg_kib, max_px)
-        elif lower.endswith(MARKUP + SCRIPT + STYLE) and st.st_size <= MAX_FILE_BYTES:
-            with open(path, encoding="utf-8", errors="replace") as fh:
-                hits += scan_text(rel, fh.read())
+        try:  # an unreadable file is skipped, as a vanished one is, rather than ending the whole scan
+            if lower.endswith(RASTER + (".svg",)):
+                with open(path, "rb") as fh:
+                    hits += scan_image(rel, st.st_size, fh.read(HEADER_BYTES), max_kib, max_svg_kib, max_px)
+            elif lower.endswith(MARKUP + SCRIPT + STYLE) and st.st_size <= MAX_FILE_BYTES:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    hits += scan_text(rel, fh.read())
+        except OSError:
+            continue
     return hits
 
 
