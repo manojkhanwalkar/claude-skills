@@ -384,6 +384,17 @@ class GatherAllTest(unittest.TestCase):
 
 
 class OutputAndMainTest(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "needs O_NOFOLLOW")
+    def test_write_private_refuses_a_planted_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp) / "elsewhere.txt"
+            target.write_text("keep me", encoding="utf-8")
+            link = pathlib.Path(tmp) / "summary.md"
+            link.symlink_to(target)
+            with self.assertRaises(OSError):
+                sx.write_private(link, "pack")
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep me")
+
     def test_summary_and_manifest(self):
         pack = sx.Pack()
         pack.flag("SOX-OPS3", "Low", "incident #1", "x")

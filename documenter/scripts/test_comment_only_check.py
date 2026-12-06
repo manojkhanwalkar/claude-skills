@@ -260,6 +260,17 @@ class MainTest(RepoTest):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("could not check the changes", err)
 
+    def test_git_missing_is_an_error_not_a_verdict(self):
+        start = self.start({"A.java": JAVA})
+        real = c.subprocess.run
+        c.subprocess.run = lambda cmd, **k: (_ for _ in ()).throw(FileNotFoundError(2, "No such file", "git"))
+        try:
+            code, out, err = self.run_main(start, "--repo", self.repo)
+        finally:
+            c.subprocess.run = real
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("cannot run git", err)
+
     def test_a_hung_git_is_an_error(self):
         start = self.start({"A.java": JAVA})
         real, seen = c.subprocess.run, []

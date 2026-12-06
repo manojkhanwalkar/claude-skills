@@ -60,13 +60,14 @@ class LineTest(unittest.TestCase):
     def test_unclosed_script_tags_are_linear(self):
         # Compare growth, not wall-clock time (a fixed limit failed on busy machines): four times
         # the input takes about 4x as long when the scan is linear, about 16x when it is quadratic.
+        # Time scan_scripts alone: the other scanners in scan_text are linear and would hide it.
         import time
 
         def cost(n):
             best = float("inf")
             for _ in range(3):
                 start = time.perf_counter()
-                self.assertEqual(hits("<script " * n), [])
+                self.assertEqual(list(t.scan_scripts("a.html", "<script " * n)), [])
                 best = min(best, time.perf_counter() - start)
             return best
 

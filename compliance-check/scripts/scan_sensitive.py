@@ -239,6 +239,8 @@ def scan_file(path: str) -> Iterator[Hit]:
 def main(argv: list[str] | None = None) -> int:
     """Scan the paths (or the --files-from list, default the current directory), print each lead and return 0.
 
+    An empty --files-from list scans nothing.
+
     The lead count goes to stderr; leads are plain lines or JSON lines with --json.
     """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

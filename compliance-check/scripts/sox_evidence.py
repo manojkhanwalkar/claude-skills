@@ -504,7 +504,8 @@ def render_summary(pack: Pack, repo: str, since: str, until: str, generated: str
 
 def write_private(path: pathlib.Path, text: str) -> None:
     """Write UTF-8 text readable by the owner only (0600), also when the file already existed."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_NOFOLLOW: a planted symlink in a shared --out folder can't redirect the write.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)

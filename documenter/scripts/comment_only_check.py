@@ -239,6 +239,9 @@ def main(argv):
     except subprocess.TimeoutExpired:
         print(f"error: git did not answer within {GIT_TIMEOUT_S}s", file=sys.stderr)
         return 2
+    except OSError as e:
+        print(f"error: cannot run git: {e}", file=sys.stderr)
+        return 2
     try:
         count, failures, others = check(repo, args.start)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
