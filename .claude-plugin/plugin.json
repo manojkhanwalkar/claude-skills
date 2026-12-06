@@ -1,7 +1,7 @@
 {
   "name": "manoj-skills",
   "displayName": "Manoj Skills",
-  "version": "1.11.1",
+  "version": "1.12.0",
   "description": "Claude Code skills that take code from pull request to merge: reviews, CI fixes, security, compliance and WCAG audits, performance, resilience and upkeep. Built for Claude Code; most need git, gh and a shell.",
   "author": {
     "name": "Manoj Khanwalkar",
@@ -50,6 +50,7 @@
     "./emulator-fidelity",
     "./fix-ci",
     "./java-modernizer",
+    "./java-style",
     "./javatopython-converter",
     "./llm-cost-optimizer",
     "./mcp-apps-ui",

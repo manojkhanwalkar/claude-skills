@@ -37,7 +37,7 @@
         "repo": "manojkhanwalkar/claude-skills",
         "ref": "plugin/quality"
       },
-      "description": "Design, performance, concurrency, APIs, modernization, resilience, docs, observability, end-to-end tests and SLOs",
+      "description": "Design, performance, concurrency, APIs, Java style and modernization, resilience, docs, observability, end-to-end tests and SLOs",
       "license": "Apache-2.0"
     },
     {

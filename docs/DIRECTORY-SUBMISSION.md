@@ -161,7 +161,7 @@ The plugin holds only skills, which load in chat, Cowork and Claude Code [platfo
 | e2e-harness | Docker Compose, the AWS Emulator package, build tools | Yes | No | No |
 | token-efficiency-review | Claude Code's local transcripts | Yes | No | No |
 | owasp-top10, owasp-llm-top10, compliance-check, digital-regulation-check, ada-compatibility | Project files; bundled scanners need Python | Yes | Partly: report on a project folder, no PR steps | Partly: review pasted or uploaded code |
-| design-patterns, perf-review, concurrency-audit, api-audit, java-modernizer, dynamodb-optimizer, resiliency, microservices-refactor | Project files | Yes | Partly | Partly |
+| java-style, design-patterns, perf-review, concurrency-audit, api-audit, java-modernizer, dynamodb-optimizer, resiliency, microservices-refactor | Project files | Yes | Partly | Partly |
 | ui-optimizer | Project files, Node and a browser for Lighthouse, a locally served UI | Yes | Partly | Partly: advice and drafts only |
 | test-gen, documenter, document, mcp-builder, agent-builder, agent-evals, service-auth, observability, paper-to-prototype | Project files, build tools | Yes | Partly | Partly: advice and drafts only |
 | threat-model | A spec or design doc; `git` for the PR | Yes | Partly: model a design in a doc or folder | Partly: model a pasted or doc design |
