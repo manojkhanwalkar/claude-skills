@@ -12,7 +12,7 @@ with its START version:
     # noqa, # type: ignore, /// <reference>, ...) must not change, since they are code to a tool.
   * A new file passes only as a package doc file (package-info.java, doc.go) holding comments
     and its package clause. A renamed, deleted or unsupported file fails.
-Prints one FAIL line per problem, then a summary line. Exit 0 on PASS, 1 on FAIL, 2 on bad usage.
+Prints one FAIL line per problem, then a summary line. Exit 0 on PASS, 1 on FAIL, 2 on bad usage or when git fails or times out.
 Stdlib only.
 """
 import argparse
@@ -222,6 +222,10 @@ def check(repo, start):
 
 
 def main(argv):
+    """Check the changes since the given commit, print FAIL and NOTE lines and a summary, and return the exit status.
+
+    Returns 0 on PASS, 1 on FAIL, and 2 when the commit is unknown or git fails or times out (an error, not a verdict).
+    """
     parser = argparse.ArgumentParser(description="Prove the changes since START touch comments only.")
     parser.add_argument("start", help="the commit the edits began from")
     parser.add_argument("--repo", default=".", help="the repository (default: current directory)")

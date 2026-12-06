@@ -52,6 +52,11 @@ class Gh:
         self._run = runner
 
     def _call(self, args: list[str], timeout: int = GH_TIMEOUT_S):
+        """Run `gh` with args and return its parsed JSON.
+
+        Raises GhError when gh is missing, times out, exits non-zero (the last stderr line, at most 200
+        characters) or prints something that is not JSON.
+        """
         try:
             proc = self._run(["gh", *args], capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired as exc:
@@ -375,6 +380,11 @@ def gather_all(gh: Gh, repo: str, since: str, until: str, environment: str | Non
     lookups = 0
 
     def pr_for(sha: str):
+        """The number of the merged PR that brought a commit in, None when there is none, or "unchecked".
+
+        At most max_lookups API calls are made; past that, or when a lookup fails (recorded as a gap),
+        the answer is "unchecked". Answers are cached in pr_by_commit.
+        """
         nonlocal lookups
         if sha in pr_by_commit:
             return pr_by_commit[sha]

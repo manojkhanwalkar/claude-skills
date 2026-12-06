@@ -96,6 +96,7 @@ FIRST_PARTY_HOSTS = re.compile(r"//(localhost|127\.0\.0\.1|\[::1\])([:/]|$)")
 
 
 class Hit(NamedTuple):
+    """One lead: the file, the 1-based line, the kind and a short detail."""
     path: str
     line: int
     kind: str
@@ -176,6 +177,7 @@ def iter_files(roots: list[str]) -> Iterator[str]:
 
 
 def scan_file(path: str) -> Iterator[Hit]:
+    """Leads for one file on disk; nothing for other suffixes, minified scripts, non-regular, oversized or binary files."""
     if not path.lower().endswith(SCAN_SUFFIXES) or path.lower().endswith(".min.js"):
         return
     try:
@@ -200,6 +202,10 @@ def scan_text(path: str, text: str) -> Iterator[Hit]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Scan the paths (or the --files-from list, default the current directory), print each lead and return 0.
+
+    The lead count goes to stderr. An empty --files-from list scans nothing.
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*")
     ap.add_argument("--files-from", metavar="FILE", help="read paths, one per line ('-' for stdin)")

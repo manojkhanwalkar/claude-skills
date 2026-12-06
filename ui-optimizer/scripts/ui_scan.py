@@ -68,6 +68,7 @@ WHOLE_LIB = re.compile(
 
 
 class Hit(NamedTuple):
+    """One lead: the file, the 1-based line, the kind and a short detail."""
     path: str
     line: int
     kind: str
@@ -138,6 +139,7 @@ def scan_script(path: str, text: str) -> list[Hit]:
 
 
 def scan_text(path: str, text: str) -> list[Hit]:
+    """Leads for one text file, from the checks for its suffix (markup, style and script)."""
     lower = path.lower()
     hits: list[Hit] = []
     if lower.endswith(MARKUP):

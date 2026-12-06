@@ -87,6 +87,7 @@ CONTENT_ATTRS = {"text", "utext", "v-text", "v-html", "innerhtml", "textcontent"
 
 
 class Hit(NamedTuple):
+    """One lead: the file, the 1-based line, the kind (see the module docstring) and a short detail."""
     path: str
     line: int
     kind: str
@@ -94,6 +95,7 @@ class Hit(NamedTuple):
 
 
 class Tag(NamedTuple):
+    """One opening tag: name, attribute map, and its start and end offsets in the text."""
     name: str
     attrs: dict
     start: int
@@ -219,6 +221,12 @@ class Lines:
 
 
 def scan_markup(path: str, text: str) -> Iterator[Hit]:
+    """Leads for one markup or template file, from its opening tags and the whole text.
+
+    Comments are blanked first, so a commented-out tag is never reported. Capitalised tags are skipped
+    outside plain HTML (they are components, whose markup is elsewhere). It also yields the page-title and
+    paste-blocked leads, which come from the whole text and not from one tag.
+    """
     import bisect
     text = blank_comments(text)
     lower_path = path.lower()
@@ -331,6 +339,10 @@ def scan_style(path: str, text: str) -> Iterator[Hit]:
 
 
 def scan_text(path: str, text: str) -> list[Hit]:
+    """Leads for one file's text, picked by its suffix (style, markup or script), sorted by line.
+
+    The <style> blocks of HTML, Vue and Svelte files are scanned as CSS with their lines offset.
+    """
     lower = path.lower()
     hits: list[Hit] = []
     if lower.endswith(STYLE_SUFFIXES):
@@ -378,6 +390,11 @@ def is_test_path(path: str) -> bool:
 
 
 def scan_file(path: str) -> list[Hit]:
+    """Leads for one file on disk, or none when it is not a UI source file.
+
+    Skips other suffixes, minified scripts, test files, non-regular files (symlinks, FIFOs), files over
+    MAX_FILE_BYTES and binary files; an unreadable file counts as empty.
+    """
     lower = path.lower()
     if not lower.endswith(MARKUP_SUFFIXES + SCRIPT_SUFFIXES + STYLE_SUFFIXES) or lower.endswith(".min.js") \
             or is_test_path(path):
@@ -396,6 +413,10 @@ def scan_file(path: str) -> list[Hit]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Scan the paths (or the --files-from list), print one lead per line (or JSON), and return 0.
+
+    The lead count goes to stderr. An empty --files-from list scans nothing.
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*")
     ap.add_argument("--files-from", metavar="FILE", help="read paths, one per line ('-' for stdin)")

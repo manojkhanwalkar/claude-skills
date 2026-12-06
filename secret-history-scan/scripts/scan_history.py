@@ -83,6 +83,7 @@ HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 class ScanError(Exception):
+    """A scan problem the user can fix (bad key file, unreadable path, git failure or timeout); main reports it and exits 2."""
     pass
 
 
@@ -230,6 +231,13 @@ def in_head(repo: Path, path: str, value: str) -> bool:
 
 
 def scan(repo: Path, key: bytes, reflog: bool = False, allowed: frozenset = frozenset()) -> list:
+    """Findings for every secret added anywhere in the history, one per distinct value.
+
+    Each finding holds the rule, a masked form, the keyed fingerprint, the first commit and date that added
+    it, its paths, and in_head (the value is still in HEAD's files). Fingerprints in allowed are skipped.
+    Multi-line private keys are joined into one value. The list is sorted with in-HEAD secrets first.
+    The secret values themselves are dropped before returning.
+    """
     findings: dict = {}
 
     def record(rule, value, commit, date, path, lineno):
@@ -363,6 +371,7 @@ def load_key(path: Path) -> bytes:
 
 
 def load_allow(path: str | None) -> frozenset:
+    """The fingerprints listed in an allow-list file (one per line, '#' starts a comment), or none without a file."""
     if not path:
         return frozenset()
     lines = Path(path).read_text().splitlines()
@@ -370,6 +379,7 @@ def load_allow(path: str | None) -> frozenset:
 
 
 def main(argv: list[str]) -> int:
+    """Run the scan or --context, print the findings JSON (or masked context), and return the exit status: 0 none, 1 findings, 2 error."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("repo")
     parser.add_argument("--reflog", action="store_true", help="also scan commits only in the reflog")
