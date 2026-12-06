@@ -1,8 +1,8 @@
 # manoj-quality
 
-Design, performance, concurrency, APIs, modernization, resilience, docs, observability, end-to-end tests and SLOs. Generated from [https://github.com/manojkhanwalkar/claude-skills](https://github.com/manojkhanwalkar/claude-skills) by `tools/skill_index.py build-plugin`; change the skills there, not here.
+Design, performance, concurrency, APIs, Java style and modernization, resilience, docs, observability, end-to-end tests and SLOs. Generated from [https://github.com/manojkhanwalkar/claude-skills](https://github.com/manojkhanwalkar/claude-skills) by `tools/skill_index.py build-plugin`; change the skills there, not here.
 
-Skills: `design-patterns`, `perf-review`, `concurrency-audit`, `api-audit`, `java-modernizer`, `ui-optimizer`, `dynamodb-optimizer`, `resiliency`, `microservices-refactor`, `document`, `observability`, `e2e-harness`, `slo-runbook`.
+Skills: `design-patterns`, `perf-review`, `concurrency-audit`, `api-audit`, `java-modernizer`, `java-style`, `ui-optimizer`, `dynamodb-optimizer`, `resiliency`, `microservices-refactor`, `document`, `observability`, `e2e-harness`, `slo-runbook`.
 
 Install it beside `manoj-core` (pull request review, CI and merge upkeep), from the marketplace that lists every category:
 

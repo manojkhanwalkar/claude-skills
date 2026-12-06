@@ -1,6 +1,6 @@
 ---
 name: java-modernizer
-description: Modernize Java to its JDK release - records, pattern matching, text blocks, deprecated APIs; --target plans an upgrade. Not for Spring migrations. Args - [path] [--diff] [--fix] [--target N]
+description: Modernize Java to its JDK release - records, pattern matching, deprecated APIs; --target plans an upgrade. Not for style (java-style) or Spring migrations. Args - [path] [--diff] [--fix] [--target N]
 license: Apache-2.0
 ---
 

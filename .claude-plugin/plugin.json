@@ -1,8 +1,8 @@
 {
   "name": "manoj-quality",
   "displayName": "Manoj Skills: quality",
-  "description": "Design, performance, concurrency, APIs, modernization, resilience, docs, observability, end-to-end tests and SLOs. The quality part of manoj-skills; install the categories a project needs.",
-  "version": "1.11.1",
+  "description": "Design, performance, concurrency, APIs, Java style and modernization, resilience, docs, observability, end-to-end tests and SLOs. The quality part of manoj-skills; install the categories a project needs.",
+  "version": "1.12.0",
   "author": {
     "name": "Manoj Khanwalkar",
     "url": "https://github.com/manojkhanwalkar"
@@ -20,6 +20,7 @@
     "./concurrency-audit",
     "./api-audit",
     "./java-modernizer",
+    "./java-style",
     "./ui-optimizer",
     "./dynamodb-optimizer",
     "./resiliency",
