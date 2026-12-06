@@ -31,7 +31,8 @@ Web only: mobile screens (SwiftUI, Compose, layouts) are reviewed by reading the
 
 Usage:
   scan_a11y.py [PATH ...]           (default .)
-  scan_a11y.py --files-from -       paths from stdin, e.g. git diff --name-only
+  scan_a11y.py --files-from -       paths from stdin, e.g. git diff --name-only;
+                                    an empty list scans nothing
   scan_a11y.py --json ...
 
 Standard library only. Reads files as data; never executes or imports them.
@@ -405,8 +406,8 @@ def main(argv: list[str] | None = None) -> int:
         src = sys.stdin if args.files_from == "-" else open(args.files_from, encoding="utf-8")
         with src:
             roots += [p.strip() for p in src if p.strip()]
-    if not roots:
-        roots = ["."]
+    if not roots and not args.files_from:
+        roots = ["."]  # an empty --files-from list (a diff with no files) scans nothing, not the whole tree
     count = 0
     for path in iter_files(roots):
         for hit in scan_file(path):

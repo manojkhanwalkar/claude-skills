@@ -221,6 +221,17 @@ class FileTest(unittest.TestCase):
         finally:
             os.chdir(old)
 
+    def test_empty_files_from_scans_nothing(self):
+        # A diff with no changed files must not fall back to the whole tree (old leads reported as new).
+        old = os.getcwd()
+        os.chdir(self.root)  # the default "." would find a lead here
+        try:
+            rc, out, err = self.run_main("--files-from", "-", stdin="\n")
+        finally:
+            os.chdir(old)
+        self.assertEqual((rc, out), (0, ""))
+        self.assertIn("# 0 lead(s)", err)
+
     @unittest.skipUnless(hasattr(os, "mkfifo"), "needs FIFOs")
     def test_fifo_and_oversized_files_skipped(self):
         os.mkfifo(os.path.join(self.root, "pipe.html"))

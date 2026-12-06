@@ -30,7 +30,7 @@ from pathlib import Path
 
 # Polling the anti-pattern way: a sleep, or a checks call that doesn't wait by itself. A single
 # `gh pr checks --watch` in the background is the recommended pattern and is not counted.
-SLEEP = re.compile(r"(^|[;&|]\s*)sleep\b")          # sleep as a command, not `grep sleep`
+SLEEP = re.compile(r"(^\s*|[;&|]\s*)sleep\b", re.M)    # sleep as a command on any line, not `grep sleep`
 CHECKS = re.compile(r"\bgh (pr|run) checks\b")        # `gh run watch` waits by itself
 PROGRAM = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,19}$")
 SLASH = re.compile(r"<command-name>/?([A-Za-z0-9:_-]{1,64})</command-name>")   # a typed /command

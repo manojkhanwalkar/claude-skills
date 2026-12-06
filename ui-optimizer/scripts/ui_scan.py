@@ -229,12 +229,15 @@ def scan_paths(paths: list[str], max_kib: int = 200, max_svg_kib: int = 50, max_
         if not stat.S_ISREG(st.st_mode):
             continue
         lower = rel.lower()
-        if lower.endswith(RASTER + (".svg",)):
-            with open(path, "rb") as fh:
-                hits += scan_image(rel, st.st_size, fh.read(HEADER_BYTES), max_kib, max_svg_kib, max_px)
-        elif lower.endswith(MARKUP + SCRIPT + STYLE) and st.st_size <= MAX_FILE_BYTES:
-            with open(path, encoding="utf-8", errors="replace") as fh:
-                hits += scan_text(rel, fh.read())
+        try:  # an unreadable file is skipped, as a vanished one is, rather than ending the whole scan
+            if lower.endswith(RASTER + (".svg",)):
+                with open(path, "rb") as fh:
+                    hits += scan_image(rel, st.st_size, fh.read(HEADER_BYTES), max_kib, max_svg_kib, max_px)
+            elif lower.endswith(MARKUP + SCRIPT + STYLE) and st.st_size <= MAX_FILE_BYTES:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    hits += scan_text(rel, fh.read())
+        except OSError:
+            continue
     return hits
 
 

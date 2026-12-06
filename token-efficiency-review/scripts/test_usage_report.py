@@ -146,6 +146,7 @@ class UsageReportTest(unittest.TestCase):
         self.assertFalse(u.is_poll("gh run watch 42"))
         self.assertFalse(u.is_poll("grep sleep notes.txt"))
         self.assertTrue(u.is_poll("make && sleep 5"))
+        self.assertTrue(u.is_poll("cd repo\n  sleep 30\ngh pr view 3"))   # a later line of a script
 
     def test_helpers(self):
         self.assertEqual(0, u.result_chars(None))

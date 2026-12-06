@@ -140,6 +140,14 @@ class PathsAndCliTest(unittest.TestCase):
         self.assertIn((os.path.join("src", "hero.png"), "image-dimensions"), got)
         self.assertFalse(any("__tests__" in p or "node_modules" in p or "pipe" in p or "link" in p for p, _ in got))
 
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root POSIX user")
+    def test_unreadable_file_is_skipped_not_fatal(self):
+        os.chmod("src/hero.png", 0)
+        self.addCleanup(os.chmod, "src/hero.png", 0o644)
+        got = [(h.path, h.kind) for h in u.scan_paths(["src"])]
+        self.assertIn((os.path.join("src", "index.html"), "script-blocking"), got)
+        self.assertFalse(any("hero" in p for p, _ in got))
+
     def test_single_file_and_missing_file(self):
         self.assertEqual([h.kind for h in u.scan_paths(["src/index.html"])], ["script-blocking"])
         self.assertEqual(u.scan_paths(["does-not-exist.html"]), [])

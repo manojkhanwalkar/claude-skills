@@ -247,6 +247,19 @@ class MainTest(RepoTest):
         self.assertIn("FAIL A.java: line 3", out)
         self.assertIn("COMMENT-ONLY CHECK: FAIL (1 problems in 1 files)", out)
 
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root POSIX user")
+    def test_an_unreadable_changed_file_is_an_error_not_a_verdict(self):
+        start = self.start({"A.java": JAVA})
+        self.write("A.java", "/** A. */\n" + JAVA)
+        path = os.path.join(self.repo, "A.java")
+        os.chmod(path, 0)
+        try:
+            code, out, err = self.run_main(start, "--repo", self.repo)
+        finally:
+            os.chmod(path, 0o644)
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("could not check the changes", err)
+
     def test_bad_start_and_not_a_repo(self):
         self.start({"A.java": JAVA})
         self.assertEqual(self.run_main("nope", "--repo", self.repo)[0], 2)

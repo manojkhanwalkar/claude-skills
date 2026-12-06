@@ -229,7 +229,13 @@ def main(argv):
     except subprocess.CalledProcessError as e:
         print(f"error: {e.stderr.strip() or 'not a commit: ' + args.start}", file=sys.stderr)
         return 2
-    count, failures, others = check(repo, args.start)
+    try:
+        count, failures, others = check(repo, args.start)
+    except (subprocess.CalledProcessError, OSError) as e:
+        # An error, not a verdict: exit 2, so a caller never reads a crash (exit 1) as FAIL or retries it as one.
+        reason = (e.stderr or "").strip() if isinstance(e, subprocess.CalledProcessError) else str(e)
+        print(f"error: could not check the changes: {reason or e}", file=sys.stderr)
+        return 2
     for path in others:
         print(f"NOTE {path}: untracked and not source, so not checked; leave it out of the commit")
     for failure in failures:
