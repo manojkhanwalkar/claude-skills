@@ -189,6 +189,19 @@ class ScanHistoryTest(unittest.TestCase):
         self.commit("a.env", f"secret=xx-{FAKE_GH}\n", "embedded")
         self.assertEqual(self.rules(), ["github-token"])
 
+    def test_long_unbroken_lines_scan_in_linear_time(self):
+        # A hex blob or minified line: the old name pattern was quadratic (100 KB took minutes).
+        import time
+        for line in ["6080" * 25_000, "token" * 20_000, "_pin_" * 20_000]:
+            start = time.monotonic()
+            self.assertEqual(list(scan_history.find_in_line(line)), [])
+            scan_history.mask_line(line, True)
+            self.assertLess(time.monotonic() - start, 5)
+
+    def test_an_assignment_inside_a_url_value_is_found(self):
+        self.commit("a.cfg", f"callback=https://example.invalid/cb?access_token={FAKE_GENERIC}\n", "url")
+        self.assertEqual(self.rules(), ["generic-secret-assignment"])
+
     def test_file_without_a_trailing_newline(self):
         self.commit("a.txt", f"{FAKE_AWS}", "no newline")
         self.commit("a.txt", f"{FAKE_AWS}\n{FAKE_AWS_2}", "still no newline")
@@ -400,6 +413,23 @@ class ScanHistoryTest(unittest.TestCase):
                 list(scan_history.added_lines(self.repo, reflog=False))
         finally:
             scan_history.subprocess.Popen = real_popen
+
+    def test_a_hung_git_call_is_an_error(self):
+        real = scan_history.subprocess.run
+        seen = {}
+
+        def hang(*a, **k):
+            seen["timeout"] = k.get("timeout")
+            raise subprocess.TimeoutExpired(a[0], k.get("timeout"))
+
+        scan_history.subprocess.run = hang
+        try:
+            code, _, err = self.run_main(str(self.repo))
+        finally:
+            scan_history.subprocess.run = real
+        self.assertEqual(code, 2)
+        self.assertEqual(seen["timeout"], scan_history.GIT_TIMEOUT_S)
+        self.assertIn("timed out", err)
 
     def test_cli_exit_codes_and_output(self):
         script = Path(scan_history.__file__)

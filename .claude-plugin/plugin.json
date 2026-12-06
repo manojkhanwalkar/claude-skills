@@ -2,7 +2,7 @@
   "name": "manoj-security",
   "displayName": "Manoj Skills: security",
   "description": "Security, compliance, accessibility and crypto: audits, threat models, auth, post-quantum migration. The security part of manoj-skills; install the categories a project needs.",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "author": {
     "name": "Manoj Khanwalkar",
     "url": "https://github.com/manojkhanwalkar"

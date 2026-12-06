@@ -3,6 +3,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -383,6 +384,17 @@ class GatherAllTest(unittest.TestCase):
 
 
 class OutputAndMainTest(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "needs O_NOFOLLOW")
+    def test_write_private_refuses_a_planted_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp) / "elsewhere.txt"
+            target.write_text("keep me", encoding="utf-8")
+            link = pathlib.Path(tmp) / "summary.md"
+            link.symlink_to(target)
+            with self.assertRaises(OSError):
+                sx.write_private(link, "pack")
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep me")
+
     def test_summary_and_manifest(self):
         pack = sx.Pack()
         pack.flag("SOX-OPS3", "Low", "incident #1", "x")
@@ -400,6 +412,12 @@ class OutputAndMainTest(unittest.TestCase):
             self.assertEqual([m.split()[1] for m in manifest], ["access.json", "exceptions.json", "summary.md"])
             digest = hashlib.sha256((out / "summary.md").read_bytes()).hexdigest()
             self.assertIn(f"{digest}  summary.md", manifest)
+            if os.name == "posix":  # the pack names people and maps control gaps: owner-only
+                self.assertEqual(out.stat().st_mode & 0o777, 0o700)
+                (out / "summary.md").chmod(0o644)  # a file left readable by an older run is tightened
+                sx.write_pack(pack, out, text)
+                for name in ("access.json", "exceptions.json", "summary.md", "MANIFEST.sha256"):
+                    self.assertEqual((out / name).stat().st_mode & 0o777, 0o600, name)
 
     def test_main_writes_pack(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
@@ -421,6 +439,9 @@ class OutputAndMainTest(unittest.TestCase):
             self.assertEqual(sx.main(["--since", SINCE], gh=FakeGh(cli={"repo": sx.GhError("not a repo")})), 2)
         self.assertIn("cannot find the repository", err.getvalue())
         with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(sx.main(["--since", SINCE], gh=FakeGh(cli={"repo": {"nameWithOwner": "../x"}})), 2)
+        self.assertIn("not OWNER/NAME", err.getvalue())
+        with redirect_stderr(io.StringIO()) as err:
             self.assertEqual(sx.main(["--since", SINCE, "--repo", REPO], gh=FakeGh()), 2)
         self.assertIn("gh auth status", err.getvalue())
 
@@ -431,6 +452,10 @@ class OutputAndMainTest(unittest.TestCase):
                      ["--since", SINCE, "--max-lookups", "-1"], []):
             with self.subTest(argv=argv), redirect_stderr(io.StringIO()):
                 self.assertEqual(sx.main(argv, gh=FakeGh()), 2)
+        for repo in ("../..", "owner/..", "./name"):  # would be an API path and a folder outside the reports
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(sx.main(["--since", SINCE, "--repo", repo], gh=FakeGh()), 2)
+            self.assertIn("not OWNER/NAME", err.getvalue())
         with redirect_stdout(io.StringIO()):
             self.assertEqual(sx.main(["--help"]), 0)
 
