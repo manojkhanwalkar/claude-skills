@@ -247,6 +247,54 @@ class MainTest(RepoTest):
         self.assertIn("FAIL A.java: line 3", out)
         self.assertIn("COMMENT-ONLY CHECK: FAIL (1 problems in 1 files)", out)
 
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root POSIX user")
+    def test_an_unreadable_changed_file_is_an_error_not_a_verdict(self):
+        start = self.start({"A.java": JAVA})
+        self.write("A.java", "/** A. */\n" + JAVA)
+        path = os.path.join(self.repo, "A.java")
+        os.chmod(path, 0)
+        try:
+            code, out, err = self.run_main(start, "--repo", self.repo)
+        finally:
+            os.chmod(path, 0o600)  # owner-only is enough to clean up
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("could not check the changes", err)
+
+    def test_git_missing_is_an_error_not_a_verdict(self):
+        start = self.start({"A.java": JAVA})
+        real = c.subprocess.run
+        c.subprocess.run = lambda cmd, **k: (_ for _ in ()).throw(FileNotFoundError(2, "No such file", "git"))
+        try:
+            code, out, err = self.run_main(start, "--repo", self.repo)
+        finally:
+            c.subprocess.run = real
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("cannot run git", err)
+
+    def test_a_hung_git_is_an_error(self):
+        start = self.start({"A.java": JAVA})
+        real, seen = c.subprocess.run, []
+
+        def hang_on_diff(cmd, **k):
+            seen.append(k.get("timeout"))
+            if "diff" in cmd:
+                raise subprocess.TimeoutExpired(cmd, k.get("timeout"))
+            return real(cmd, **k)
+
+        c.subprocess.run = hang_on_diff
+        try:
+            self.assertEqual(self.run_main(start, "--repo", self.repo)[0], 2)
+        finally:
+            c.subprocess.run = real
+        self.assertEqual(set(seen), {c.GIT_TIMEOUT_S})
+        c.subprocess.run = lambda cmd, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired(cmd, 1))
+        try:
+            code, _, err = self.run_main(start, "--repo", self.repo)
+        finally:
+            c.subprocess.run = real
+        self.assertEqual(code, 2)
+        self.assertIn("did not answer", err)
+
     def test_bad_start_and_not_a_repo(self):
         self.start({"A.java": JAVA})
         self.assertEqual(self.run_main("nope", "--repo", self.repo)[0], 2)

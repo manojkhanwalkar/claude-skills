@@ -12,7 +12,7 @@ with its START version:
     # noqa, # type: ignore, /// <reference>, ...) must not change, since they are code to a tool.
   * A new file passes only as a package doc file (package-info.java, doc.go) holding comments
     and its package clause. A renamed, deleted or unsupported file fails.
-Prints one FAIL line per problem, then a summary line. Exit 0 on PASS, 1 on FAIL, 2 on bad usage.
+Prints one FAIL line per problem, then a summary line. Exit 0 on PASS, 1 on FAIL, 2 on bad usage or when git fails or times out.
 Stdlib only.
 """
 import argparse
@@ -59,10 +59,13 @@ DIRECTIVE = re.compile(
     r"|@(?:Router|Param|Success|Failure|Summary|Description|Tags|Accept|Produce|Security|ID)\b")
 
 
+GIT_TIMEOUT_S = 120  # per git call; in a partial clone `git show` can fetch over the network
+
+
 def git(repo, *args):
-    """Run git in repo and return its stdout; raise CalledProcessError on failure."""
+    """Run git in repo and return its stdout; raise CalledProcessError on failure or TimeoutExpired."""
     return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace").stdout
+                          text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S).stdout
 
 
 def changed_files(repo, start):
@@ -219,6 +222,10 @@ def check(repo, start):
 
 
 def main(argv):
+    """Check the changes since the given commit, print FAIL and NOTE lines and a summary, and return the exit status.
+
+    Returns 0 on PASS, 1 on FAIL, and 2 when the commit is unknown or git fails or times out (an error, not a verdict).
+    """
     parser = argparse.ArgumentParser(description="Prove the changes since START touch comments only.")
     parser.add_argument("start", help="the commit the edits began from")
     parser.add_argument("--repo", default=".", help="the repository (default: current directory)")
@@ -229,7 +236,19 @@ def main(argv):
     except subprocess.CalledProcessError as e:
         print(f"error: {e.stderr.strip() or 'not a commit: ' + args.start}", file=sys.stderr)
         return 2
-    count, failures, others = check(repo, args.start)
+    except subprocess.TimeoutExpired:
+        print(f"error: git did not answer within {GIT_TIMEOUT_S}s", file=sys.stderr)
+        return 2
+    except OSError as e:
+        print(f"error: cannot run git: {e}", file=sys.stderr)
+        return 2
+    try:
+        count, failures, others = check(repo, args.start)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+        # An error, not a verdict: exit 2, so a caller never reads a crash (exit 1) as FAIL or retries it as one.
+        reason = (e.stderr or "").strip() if isinstance(e, subprocess.CalledProcessError) else str(e)
+        print(f"error: could not check the changes: {reason or e}", file=sys.stderr)
+        return 2
     for path in others:
         print(f"NOTE {path}: untracked and not source, so not checked; leave it out of the commit")
     for failure in failures:
