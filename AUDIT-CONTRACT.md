@@ -127,7 +127,7 @@ Under 250 lines, the self-review checks design, performance, concurrency and API
 | `document --inline` | `documenter` | same scope and branch, after its pages are committed; returns its report |
 | `javatopython-converter` | `owasp-top10` at wrap-up | caller's branch; `rows`, or `table` with `--fix` |
 | `fix-ci` (and `pr-review` fixing red CI) | `test-gen` | `--diff` on the PR's branch, commit only |
-| `pr-triage` | `pr-review`, `resolve-conflicts` | one agent per PR |
+| `pr-triage` | `pr-review`, `fix-ci`, `resolve-conflicts` | one agent per PR |
 | `post-merge-sync` | `deep-review` | when the cadence is due |
 | `agent-builder` | `owasp-llm-top10` (whole agent), `agent-evals`, `resiliency`'s checklist, `mcp-builder` for MCP tools | a recommendation in its report, not a call |
 | `agent-evals` | reads `spec-author`'s FR, NFR and BR ids (no call) | as its behaviour inventory, when the project has a spec |
