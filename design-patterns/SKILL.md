@@ -1,6 +1,6 @@
 ---
 name: design-patterns
-description: Review and refactor code design (GoF, SOLID, DDD) - smells with evidence, small tested refactors. Use for code smells. Not for bugs (pr-review). Args - [path] [--diff [base]] [--fix]
+description: Review and refactor code design (GoF, SOLID, DDD) - smells with evidence, small tested refactors. Not for bugs (pr-review) or formatting (java-style). Args - [path] [--diff [base]] [--fix]
 license: Apache-2.0
 ---
 

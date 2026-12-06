@@ -54,8 +54,9 @@ Read by `java-style` Phase 2. Replace every `<…-version>` with the release pic
         <failOnViolation>true</failOnViolation>
         <violationSeverity>warning</violationSeverity>
         <includeTestSourceDirectory>true</includeTestSourceDirectory>
-        <!-- only when the project has reasoned suppressions -->
+        <!-- Only once the project has reasoned suppressions; the file must exist:
         <suppressionsLocation>checkstyle-suppressions.xml</suppressionsLocation>
+        -->
       </configuration>
       <executions>
         <execution>
@@ -80,7 +81,9 @@ Read by `java-style` Phase 2. Replace every `<…-version>` with the release pic
             <artifactId>error_prone_core</artifactId>
             <version>${errorprone.version}</version>
           </path>
-          <!-- keep any existing processors (Lombok, MapStruct) in this list -->
+          <!-- Setting annotationProcessorPaths turns off processor discovery on the classpath:
+               add EVERY processor the project uses (Lombok, MapStruct, AutoValue, ...) here too,
+               with the versions it uses today, or those annotations stop working. -->
         </annotationProcessorPaths>
       </configuration>
     </plugin>
@@ -88,7 +91,7 @@ Read by `java-style` Phase 2. Replace every `<…-version>` with the release pic
 </build>
 ```
 
-Error Prone on JDK 16 and later also needs `--add-exports` and `--add-opens` for `jdk.compiler` in `.mvn/jvm.config`: copy the current list from Error Prone's installation page for the chosen version, not from memory. Check the flags above against that page too, since they change between releases.
+Error Prone on JDK 16 and later also needs `--add-exports` and `--add-opens` for `jdk.compiler` in `.mvn/jvm.config`: copy the current list from Error Prone's installation page for the chosen version, not from memory. Check the flags above against that page too, since they change between releases. When the compiler runs in a separate JVM (`<fork>true</fork>`, or the toolchains plugin), `.mvn/jvm.config` doesn't reach it: pass the same flags as `-J--add-exports=…` / `-J--add-opens=…` entries in `compilerArgs` instead, as that page shows.
 
 ## Gradle (Kotlin DSL)
 
@@ -109,7 +112,9 @@ spotless {
 
 checkstyle {
     toolVersion = "<checkstyle-version>"
-    config = resources.text.fromArchiveEntry(configurations.checkstyle.get().first(), "google_checks.xml")
+    // the Checkstyle jar itself, not whichever dependency happens to resolve first
+    config = resources.text.fromArchiveEntry(
+        configurations.checkstyle.get().first { it.name.startsWith("checkstyle-") }, "google_checks.xml")
     isIgnoreFailures = false
     maxWarnings = 0
 }
@@ -136,9 +141,15 @@ trim_trailing_whitespace = true
 
 ## `.git-blame-ignore-revs`
 
+Added in the setup-and-fixes PR, after the format PR merged (SKILL.md, Phase 3), with the format PR's squash commit on the default branch, never a branch commit:
+
+```bash
+gh pr view <format PR number> --json mergeCommit --jq .mergeCommit.oid
+```
+
 ```text
-# Style: apply google-java-format
-<full sha of the formatting commit>
+# Style: apply google-java-format (PR #<n>)
+<full sha of that squash commit>
 ```
 
 Tell the user that GitHub reads this file automatically; local `git blame` needs `git config blame.ignoreRevsFile .git-blame-ignore-revs`.

@@ -14,7 +14,7 @@ A skill's own text wins where it says something different; this file fills in wh
 | None | The whole project |
 | `--diff [base]` | The changed files and what they touch directly. `base` defaults to `origin/<default>` (`gh repo view --json defaultBranchRef`, or `origin/HEAD`). From the repository root, list the files with `git diff --name-only --diff-filter=d <base>...HEAD` (deleted files are skipped for reading); also list deletions (`--diff-filter=D`), since removing a file in the skill's area (an exception handler, a lock, a label) is in scope. Read every changed file in full, not only the hunks. Nothing in the skill's area changed or was deleted → return the single line `<skill>: not applicable (<reason>)` and stop |
 | `--report-only` | Findings only; edit nothing. The default with `--diff` |
-| `--fix` | Apply the fixes. For a path or the whole project, run alone, the default is to report, then ask before fixing. A skill that edits by default (`documenter`, `resiliency`, `agent-evals`) treats `--fix` as that default |
+| `--fix` | Apply the fixes. For a path or the whole project, run alone, the default is to report, then ask before fixing. A skill that edits by default (`documenter`, `resiliency`, `agent-evals`, `java-style`) treats `--fix` as that default |
 | `--report-only` and `--fix` together | Stop and ask which was meant |
 | `--out FILE` | Also write the report as markdown, with the date and commit (`Commit: <sha>`) at the top. Also record the scope and flags (`Scope:`, `Flags:`). If the file exists with `Commit:` equal to HEAD, the same scope and flags, and a clean tree, reuse it (with `--fix`, go straight to fixing) instead of reviewing again |
 
@@ -142,4 +142,6 @@ Under 250 lines, the self-review checks design, performance, concurrency and API
 | `slo-runbook` | reads `observability`'s metrics, drills on `e2e-harness`'s stack, updates NFRs through `spec-author` | not a call; the drill runs only on the local stack |
 | `mcp-apps-ui` | `owasp-llm-top10 --diff`, `ada-compatibility --diff` | on its branch before the PR |
 | `skill-routing-check` | `pr-review` for its description edits | skills repository only |
+| `java-style` | `documenter` for missing Javadoc; `pr-review` for its format PR and its setup-and-fixes PR | `--fix` on the same scope, then checked against google_checks; each PR through the normal review |
+| `pr-review` | `java-style` alone, when the user's rules ask for Java style setup and the project has none | the Java style setup step; memory line `Java style setup` |
 | `perf-review`, `owasp-top10`, `mcp-builder` | point to `dynamodb-optimizer`, `ui-optimizer`, `owasp-llm-top10`, `secret-history-scan`, `resiliency`, `crypto-review --pqc` (owasp-top10's A04) | a recommendation in the report, not a call |

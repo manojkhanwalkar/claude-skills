@@ -29,7 +29,7 @@ Read by `java-style` Phase 4. Section numbers are the guide's (https://google.gi
 | 2-space block indent, +4 for continuation lines, 100-column limit | gjf, CS (LineLength) |
 | One statement per line; one variable per declaration (not `int a, b;`) | gjf, CS (MultipleVariableDeclarations) |
 | Arrays: `String[] args`, not `String args[]` | CS (ArrayTypeStyle) |
-| `switch`: every old-style group ends in `break`, `return`, `throw`, `continue` or a `// fall through` comment; a `default` is present unless the switch covers an enum exhaustively | CS (FallThrough, MissingSwitchDefault), EP |
+| `switch`: every old-style group ends in `break`, `return`, `throw`, `continue` or a `// fall through` comment; every switch is exhaustive (a `default` where the cases don't cover every value, also for enums the compiler doesn't check) | CS (FallThrough, MissingSwitchDefault), EP |
 | Annotations on their own lines for classes, methods and constructors | gjf |
 | Modifiers in JLS order | CS (ModifierOrder) |
 | `long` literals with uppercase `L` | CS (UpperEll) |
@@ -41,9 +41,9 @@ Read by `java-style` Phase 4. Section numbers are the guide's (https://google.gi
 |---|---|---|
 | Package | all lowercase, words joined, no underscores (`com.example.deepspace`) | CS (PackageName) |
 | Class, interface, enum, record | UpperCamelCase nouns; test classes end in `Test` | CS (TypeName) |
-| Method | lowerCamelCase verbs; JUnit test methods may use `_` to separate parts | CS (MethodName) |
-| Constant (`static final`, deeply immutable) | CONSTANT_CASE | CS (ConstantName via MemberName and AbbreviationAsWordInName), review for "deeply immutable" |
-| Field, parameter, local | lowerCamelCase; no one-letter parameters in public methods; no `m`/`s` prefixes | CS (MemberName, ParameterName, LocalVariableName) |
+| Method | lowerCamelCase verbs; JUnit test methods may use `_` to separate logical parts | CS (GoogleMethodName) |
+| Constant (`static final`, deeply immutable) | CONSTANT_CASE | review (google_checks has no constant-name check; AbbreviationAsWordInName still applies) |
+| Field, parameter, local | lowerCamelCase; no one-letter parameters in public methods; no `m`/`s` prefixes | CS (GoogleNonConstantFieldName, ParameterName, LocalVariableName) |
 | Type variable | one capital letter, optionally with a digit (`E`, `T2`), or a class-style name ending in `T` (`RequestT`) | CS (ClassTypeParameterName, MethodTypeParameterName) |
 | Camel case from prose | treat acronyms as words: `XmlHttpRequest`, `customerId`, not `XMLHTTPRequest` | CS (AbbreviationAsWordInName) |
 
@@ -54,7 +54,7 @@ Renaming public API, serialized fields, JSON or wire names, reflection or DI tar
 | Rule | Tool |
 |---|---|
 | `@Override` whenever it is legal | EP (MissingOverride) |
-| A caught exception is never ignored silently: handle, rethrow, log, or comment why ignoring is right. In tests, a caught expected exception may be ignored only when its name starts with `expected` | CS (EmptyCatchBlock), EP, review |
+| A caught exception is never ignored silently: handle, rethrow, log, or comment why ignoring is right (tests included; prefer `assertThrows` to a try/catch) | CS (EmptyCatchBlock), EP, review |
 | Static members referenced through the class, not an instance | EP (StaticQualifiedUsingExpression) |
 | No `finalize()` overrides | CS (NoFinalizer) |
 
@@ -65,9 +65,12 @@ Renaming public API, serialized fields, JSON or wire names, reflection or DI tar
 | Every public class and every public or protected member has Javadoc, except self-explanatory members (simple getters) and overrides | CS (MissingJavadocMethod, MissingJavadocType), review for "self-explanatory" |
 | Summary fragment first: a noun or verb phrase, not a full sentence, never "This method returns…" | CS (SummaryJavadoc), review |
 | Block tags in order `@param`, `@return`, `@throws`, `@deprecated`, never empty | CS (AtclauseOrder, NonEmptyAtclauseDescription) |
-| `<p>` before each new paragraph, immediately before the first word, with no space after | CS (JavadocParagraph) |
+| Traditional `/** … */` Javadoc: `<p>` before each new paragraph, immediately before the first word, with no space after | CS (JavadocParagraph) |
+| Markdown Javadoc (`///`, JDK 23+) is the guide's preferred form for new comments where the project's JDK supports it; follow the project's existing form, as `documenter` does | review |
 
 Write or rewrite Javadoc content through `documenter`. This skill reports the gap.
+
+Suppress a check by its own name in lowercase: `@SuppressWarnings("checkstyle:googlemethodname")`, not the generic `checkstyle:methodname`, which google_checks doesn't use.
 
 ## What tools miss (review on every run)
 
