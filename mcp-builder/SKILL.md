@@ -28,15 +28,15 @@ style, CI workflow) and follow it.
 Query Maven Central (or PyPI/npm) and pick the newest **GA** release, then confirm compatibility:
 
 ```bash
-curl -s https://repo1.maven.org/maven2/org/springframework/ai/spring-ai-bom/maven-metadata.xml | grep '<version>' | tail
-curl -s https://repo1.maven.org/maven2/io/modelcontextprotocol/sdk/mcp/maven-metadata.xml | grep '<version>' | tail
-curl -s https://repo1.maven.org/maven2/org/springframework/boot/spring-boot-starter-parent/maven-metadata.xml | grep '<version>' | tail
+curl -s --max-time 15 https://repo1.maven.org/maven2/org/springframework/ai/spring-ai-bom/maven-metadata.xml | grep '<version>' | tail
+curl -s --max-time 15 https://repo1.maven.org/maven2/io/modelcontextprotocol/sdk/mcp/maven-metadata.xml | grep '<version>' | tail
+curl -s --max-time 15 https://repo1.maven.org/maven2/org/springframework/boot/spring-boot-starter-parent/maven-metadata.xml | grep '<version>' | tail
 ```
 
 Use the Spring Boot version the chosen Spring AI release is built on, and let its BOM pick the MCP SDK:
 
 ```bash
-curl -s https://repo1.maven.org/maven2/org/springframework/ai/spring-ai-autoconfigure-mcp-server-common/<v>/spring-ai-autoconfigure-mcp-server-common-<v>.pom \
+curl -s --max-time 15 https://repo1.maven.org/maven2/org/springframework/ai/spring-ai-autoconfigure-mcp-server-common/<v>/spring-ai-autoconfigure-mcp-server-common-<v>.pom \
   | grep -A2 '<artifactId>spring-boot' | grep -m1 '<version>'
 ```
 

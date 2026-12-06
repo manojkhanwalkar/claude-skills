@@ -34,7 +34,7 @@ Check versions from the registry and the code on every build (SKILL.md, Section 
 
 ```bash
 # Versions, newest last
-curl -s https://repo1.maven.org/maven2/<group path>/<artifact>/maven-metadata.xml | grep -o '<version>[^<]*' | cut -d'>' -f2 | tail
+curl -s --max-time 15 https://repo1.maven.org/maven2/<group path>/<artifact>/maven-metadata.xml | grep -o '<version>[^<]*' | cut -d'>' -f2 | tail
 
 # Signatures and defaults in the release you resolved
 ./mvnw -q dependency:resolve dependency:sources
