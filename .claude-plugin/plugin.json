@@ -2,7 +2,7 @@
   "name": "manoj-agents",
   "displayName": "Manoj Skills: agents",
   "description": "LLM agents and MCP: build, evaluate, cost, MCP servers and UIs, paper prototypes. The agents part of manoj-skills; install the categories a project needs.",
-  "version": "1.11.1",
+  "version": "1.12.0",
   "author": {
     "name": "Manoj Khanwalkar",
     "url": "https://github.com/manojkhanwalkar"
