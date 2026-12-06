@@ -6,6 +6,10 @@ the ids defined in document order, the ids to move to restore numeric order (tho
 longest in-order run), duplicate definitions, ids referenced but never defined, gaps in the
 numbering, and rule labels that a declared id pattern doesn't match.
 
+A gap of up to GAP_LIST_LIMIT missing numbers lists each one; a longer gap is one range ("5-26999"),
+counted as one problem, so ids that embed a large number (ISO-9001, ISO-27001) don't list
+thousands of "missing" ids.
+
 A *definition* is an id that opens a line: in bold at the start of a line or list item
 (`**FR-3**`, `- **SEC-1: Local only.**`, `1. **FR-4**`), at the start of a heading (`### FR-5: …`),
 or in the first cell of a table row (`| NFR-1 | … |`). Sub-ids keep their suffix (`UI-5a`, `FR-5.1`).
@@ -57,13 +61,29 @@ class Report:
     out_of_order: list[str] = field(default_factory=list)
     duplicates: list[str] = field(default_factory=list)
     undefined: list[str] = field(default_factory=list)
-    gaps: dict[str, list[int]] = field(default_factory=dict)
+    gaps: dict[str, list[int | str]] = field(default_factory=dict)
     unmatched: list[str] = field(default_factory=list)
 
     def problems(self) -> int:
         """Count of reported problems (the defined-ids listing is information, not a problem)."""
         return (len(self.out_of_order) + len(self.duplicates) + len(self.undefined)
                 + sum(len(g) for g in self.gaps.values()) + len(self.unmatched))
+
+
+GAP_LIST_LIMIT = 10
+
+
+def missing_numbers(present: set[int]) -> list[int | str]:
+    """The numbers missing between the lowest and highest present: each one for a short gap, one
+    "first-last" range for a gap longer than GAP_LIST_LIMIT. Linear in the ids, not in their span."""
+    found: list[int | str] = []
+    ordered = sorted(present)
+    for low, high in zip(ordered, ordered[1:]):
+        if high - low - 1 > GAP_LIST_LIMIT:
+            found.append(f"{low + 1}-{high - 1}")
+        else:
+            found.extend(range(low + 1, high))
+    return found
 
 
 def longest_run(values: list[int]) -> set[int]:
@@ -151,8 +171,7 @@ def audit(text: str, families: set[str] | None = None, pattern: str | None = Non
         base = [int(re.match(r"\d+", n).group()) for n in nums]
         keep = longest_run(base)
         report.out_of_order += [f"{fam}-{n}" for i, n in enumerate(nums) if i not in keep]
-        present = set(base)
-        missing = [n for n in range(min(present), max(present) + 1) if n not in present]
+        missing = missing_numbers(set(base))
         if missing:
             report.gaps[fam] = missing
     body = "\n".join(lines)
