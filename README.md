@@ -2,7 +2,7 @@
 
 Security, compliance, accessibility and crypto: audits, threat models, auth, post-quantum migration. Generated from [https://github.com/manojkhanwalkar/claude-skills](https://github.com/manojkhanwalkar/claude-skills) by `tools/skill_index.py build-plugin`; change the skills there, not here.
 
-Skills: `owasp-top10`, `owasp-llm-top10`, `compliance-check`, `digital-regulation-check`, `ada-compatibility`, `secret-history-scan`, `threat-model`, `service-auth`, `crypto-review`.
+Skills: `owasp-top10`, `owasp-llm-top10`, `compliance-check`, `digital-regulation-check`, `ada-compatibility`, `secret-history-scan`, `threat-model`, `service-auth`, `crypto-review`, `logic-flaw-audit`.
 
 Install it beside `manoj-core` (pull request review, CI and merge upkeep), from the marketplace that lists every category:
 
