@@ -28,7 +28,8 @@
         "secret-history-scan",
         "threat-model",
         "service-auth",
-        "crypto-review"
+        "crypto-review",
+        "logic-flaw-audit"
       ]
     },
     "quality": {

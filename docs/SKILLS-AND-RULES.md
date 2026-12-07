@@ -1,6 +1,6 @@
 # Skills and working rules
 
-A guided tour of this repository for someone meeting it for the first time: what the 45 skills are, how to install them, how they fit together, and the working rules they enforce.
+A guided tour of this repository for someone meeting it for the first time: what the 46 skills are, how to install them, how they fit together, and the working rules they enforce.
 
 - [Why this exists](#why-this-exists)
 - [Install](#install)
@@ -13,7 +13,7 @@ A guided tour of this repository for someone meeting it for the first time: what
 
 ## Why this exists
 
-This is a set of 45 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
+This is a set of 46 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
 
 The skills exist to make a few habits automatic, whoever (or whatever) writes the code:
 
@@ -100,6 +100,7 @@ Checks against named standards, each finding with `file:line` evidence, a severi
 | `threat-model` | Models a design before code: trust boundaries, data flows, STRIDE and agent threats, each accepted risk written into the spec as a testable NFR. |
 | `service-auth` | Adds authentication for users (OIDC), between services (tokens or mTLS) and between agents (scoped A2A and MCP tokens), proved by tests that wrong callers are refused. |
 | `crypto-review` | Finds and fixes crypto misuse with known-answer and negative tests; `--pqc` migrates RSA and elliptic-curve crypto to post-quantum ML-KEM and ML-DSA and opens a reviewed PR. |
+| `logic-flaw-audit` | Finds business-logic and authorization flaws pattern scanners miss (IDOR, limit and workflow bypass, money races, mass assignment, backdoors), each proved by a runtime test and fixed with it |
 
 ### Code quality and performance
 
@@ -164,7 +165,7 @@ flowchart TD
         perf["perf-review<br/><small>250+ lines on hot paths</small>"]
         conc["concurrency-audit<br/><small>250+ lines, concurrent code</small>"]
         api["api-audit<br/><small>250+ lines, API surface</small>"]
-        sec["security-review<br/><small>+ owasp-llm-top10, compliance-check,<br/>digital-regulation-check, crypto-review,<br/>ada-compatibility when the diff touches them</small>"]
+        sec["security-review<br/><small>+ owasp-llm-top10, compliance-check,<br/>digital-regulation-check, crypto-review,<br/>logic-flaw-audit, ada-compatibility<br/>when the diff touches them</small>"]
     end
     review --> walk & docr & dp & perf & conc & api & sec
 
@@ -222,6 +223,7 @@ Every PR gets `security-review`. In the same pass, not one agent per check, it a
 | Personal, payment or financial data, audit logs | `compliance-check` |
 | Consent, tracking, user rights, AI decisions, EU users | `digital-regulation-check` |
 | Crypto APIs, keys, TLS settings, password hashing, signing or token code | `crypto-review` |
+| Authorization or ownership checks, prices, quantities, limits, workflow states, request binding | `logic-flaw-audit` |
 | User-facing UI | `ada-compatibility` |
 
 A project also gets whole-project audits at milestones: `compliance-check` and `digital-regulation-check` once its first real code lands, `owasp-llm-top10` with its first LLM feature, and `owasp-top10` when it starts handling sensitive data.
