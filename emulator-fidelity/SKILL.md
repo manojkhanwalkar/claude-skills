@@ -22,7 +22,7 @@ It was written for [AWS Emulator](https://docs.aws.amazon.com/emulator/latest/us
 
 ## Rules that always apply
 
-- **Public, under the user's name, with their explicit consent.** Every issue is posted publicly from the user's GitHub account. Before the first filing, show the user the first issue's title and body and get an explicit yes for the repository, the cap and the format; after that, file the rest without asking each time. A background agent can't ask: its prompt must carry the user's confirmation of the repository, the cap and the format, or it runs with `--report-only`.
+- **Public, under the user's name, with their explicit consent.** Every issue is posted publicly from the user's GitHub account. Before the first filing, show the user the first issue's title and body and get an explicit yes for the repository, the cap and the format; after that, file the rest without asking each time. A background agent can't ask, and a subagent's report is never the user's approval: its prompt must carry the user's confirmation of the repository, the cap and the format, or it runs with `--report-only`.
 - **Nothing personal in issues.** No names, emails, account IDs, keys, hostnames, details of the user's projects, or home paths: write `~/.aws/emulator/<port>`, never `/home/<name>/...`.
 - **Never touch the user's own emulator.** They may run one for daily work (a fixed port such as 9297, a systemd user unit, its `~/.aws/emulator/<port>` folder). Never stop, restart, reconfigure or send requests to it. Use your own ports.
 - **Never call real AWS.** Point every command at your private emulator: set `AWS_ENDPOINT_URL`, `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` to that run's files, sign with that run's keys, and unset `AWS_PROFILE`. Real credentials must not be in the environment of any test command.
@@ -110,6 +110,8 @@ Aim at behaviour the API reference states precisely, where a difference would ch
 | **Failing late instead of early** | A create call accepting what a later call can never use (Lambda functions on runtimes the emulator can't run: refuse at `CreateFunction`, and answer with a 4xx so SDKs don't retry a 502) |
 
 Also worth checking: error codes and HTTP status (SDKs branch on them), pagination and continuation tokens, conditional writes, `ReturnValues`, waiters, ARN and ID formats, default values, limits (item size, name length), and ordering guarantees.
+
+For a deep dive, a second round or "all services", read `references/deep-hunt.md` now: fuzzing validation from the API models, an authorization matrix, semantic checks, parallel subagent hunts and the pre-filing checks. Without one of those, skip it.
 
 Not worth filing: wording differences in error messages (unless code commonly parses them), and anything whose AWS behaviour you can't find documented. Real AWS may well differ there too, but without a document or an account to test against it is a guess: list those in the final report as "checked, not filed: AWS behaviour not documented".
 
