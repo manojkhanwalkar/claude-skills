@@ -190,6 +190,7 @@ A full pass takes hours. Run it in a background agent with this skill's rules in
 - **One progress signal:** the agent's own message per filing (number, title, link, running count) is the signal; relay each to the user once. Don't add a monitor that also watches the issue list: it reports every filing twice. The agent itself checks `journalctl --user --since "<its start time>" | grep -c oom-kill` after each probe that starts containers or processes, and stops and reports if the count rises.
 - **Steering:** pass the user's changes (cap, scope, "file each immediately") to the agent with a message; it applies them at its next step.
 - **Usage limits:** an agent that stops on a rate limit keeps its work; resume it with a message once the limit resets, instead of starting a new one.
+- **Loops and budgets:** for deep dives, `references/deep-hunt.md` ("The round loop") has the round cap, tool-call budget, stop rule, how to extend an agent, how to check status, and when to file agent reports without re-reproducing them.
 
 ## Final report
 
