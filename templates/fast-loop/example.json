@@ -1,0 +1,2 @@
+[{"name":"cap-removed","file":"src/main/java/com/example/Inbox.java","old":"if (size >= MAX_SIZE) {","new":"if (size >= MAX_SIZE * 100) {"},
+ {"name":"bad-pattern","file":"src/main/java/com/example/Inbox.java","old":"text that does not occur","new":"x"}]
