@@ -43,6 +43,7 @@ Read `references/setup.md` now. It has the Maven and Gradle snippets.
 3. **Error Prone** through the compiler plugin (Maven: `-XDcompilePolicy=simple`, `--should-stop=ifError=FLOW`, `-Xplugin:ErrorProne` and the `--add-exports`/`--add-opens` flags; Gradle: the `net.ltgt.errorprone` plugin). Errors fail the build. Warnings don't by default, so once Phase 4 has cleared them, make them fail too: `<failOnWarning>true</failOnWarning>` in the compiler plugin (Gradle: `options.compilerArgs.add("-Werror")`), in its own commit. Without it a new Error Prone warning lands silently and the gate only covers Checkstyle and formatting. If a warning can't be fixed yet, suppress it where it occurs with a reason (`@SuppressWarnings("<CheckName>") // <why>`) rather than leaving the gate off. Keep every annotation processor the project already uses in `annotationProcessorPaths`, since setting it turns off discovery on the classpath.
 4. **CI:** the existing build workflow already runs `verify` or `check`, so the gate comes for free. Otherwise add the step to it rather than a new workflow, and keep actions SHA-pinned. A project with no CI at all: the build is the gate for now, and setting up CI is a separate change; say so in the report.
 5. **Editor:** an `.editorconfig` with 2-space indent and a 100-column limit for Java, so editors match the formatter.
+6. **Fast loop (Maven projects, rule 13):** with the style gates in place, coders still need a quick way to test and mutate. Copy the claude-skills repo's `templates/fast-loop/` folder (in a clone it is under the clone's `templates/`; in a plugin install, the `templates/` folder beside the skills folders) into the project (its tools folder, or the session scratchpad when the repo should not carry it) and add a short "Fast loop" section to the project's `AGENTS.md` using `references/setup.md`'s text. The gates stay Maven's: `spotless:apply`, `checkstyle:check` with Error Prone, the touched tests and one `verify` per batch. Skip it for Gradle (the scripts assume Maven's layout and a surefire report) and say so in the report.
 
 Then count violations by rule (`checkstyle:check`, the Error Prone warnings of a clean compile): those counts set the plan and appear in the report.
 
@@ -76,7 +77,7 @@ The gate enforces every rule from the setup PR on, so a Low still has to be fixe
 
 The contract's table, one row per rule (counts before and after, files touched), plus:
 
-- **Setup:** the tools and versions added, the CI step that gates them (or "no CI: the build gates"), and that Error Prone warnings fail the build.
+- **Setup:** the tools and versions added, the CI step that gates them (or "no CI: the build gates"), that Error Prone warnings fail the build, and whether the fast loop was copied and documented in `AGENTS.md` (or skipped, with the reason).
 - **Baseline and final** violation counts by tool, and the tests and coverage before and after.
 - **Needs a decision:** API renames (with their suppressions), formatter replacement, large Javadoc gaps for `documenter`.
 

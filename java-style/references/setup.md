@@ -160,3 +160,16 @@ gh pr view <format PR number> --json mergeCommit --jq .mergeCommit.oid
 ```
 
 Tell the user that GitHub reads this file automatically; local `git blame` needs `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+
+## Fast loop (Maven projects)
+
+Copy the claude-skills repo's `templates/fast-loop/` folder (in a clone, its `templates/` folder; in a plugin install, the `templates/` folder beside the skills folders) next to the work (the repo's `tools/fast-loop/`, or the session scratchpad when the repo should not carry scripts). It needs one earlier Maven build in the worktree (a surefire report) and Maven's `src/main/java` and `src/test/java` layout. Add this section to the project's `AGENTS.md` (adjust the path):
+
+```markdown
+## Fast loop and parallel agents
+
+- Iterate and run mutation checks without Maven: `tools/fast-loop/fast-test.sh <worktree> <TestClass>...` compiles only the files that differ from `HEAD` with `javac` and runs the named JUnit classes in seconds; `tools/fast-loop/fast-mutate.py <worktree> <mutants.json> <TestClass>...` applies each mutant and prints `KILLED by <test>` or `SURVIVED`. Commit the code first so the baseline includes it.
+- A coder runs 8 mutation checks on the riskiest rules; a mutant counts as killed only by a named assertion failure. Independent reviewers run the rest.
+- Maven is for the gates only: `./mvnw spotless:apply`, `checkstyle:check` (Checkstyle and Error Prone), the touched tests, and one full `verify` per example or batch. CI still runs the full suite and the coverage gate on every PR.
+- Run independent work in parallel, one git worktree per agent (about 3 agents), and start every Maven call with `tools/fast-loop/mvnslot.sh` so at most two builds run at once.
+```
