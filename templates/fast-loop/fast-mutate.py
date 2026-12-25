@@ -15,10 +15,12 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 
 
-def main() -> int:
-    wt = pathlib.Path(sys.argv[1]).resolve()
-    mutants = json.load(open(sys.argv[2]))
-    tests = sys.argv[3:]
+def main(argv=None, runner=HERE / "fast-test.sh") -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    wt = pathlib.Path(argv[0]).resolve()
+    with open(argv[1], encoding="utf-8") as f:
+        mutants = json.load(f)
+    tests = argv[2:]
     survived = 0
     for m in mutants:
         path = wt / m["file"]
@@ -29,7 +31,7 @@ def main() -> int:
             continue
         try:
             path.write_text(original.replace(m["old"], m["new"]), encoding="utf-8")
-            r = subprocess.run([str(HERE / "fast-test.sh"), str(wt), *tests],
+            r = subprocess.run([str(runner), str(wt), *tests],
                                capture_output=True, text=True, timeout=300)
         finally:
             path.write_text(original, encoding="utf-8")
@@ -50,4 +52,5 @@ def main() -> int:
     return 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())
