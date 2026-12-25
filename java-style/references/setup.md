@@ -163,7 +163,7 @@ Tell the user that GitHub reads this file automatically; local `git blame` needs
 
 ## Fast loop (Maven projects)
 
-Copy `~/.claude/skills/templates/fast-loop/` next to the work (the repo's `tools/fast-loop/`, or the session scratchpad when the repo should not carry scripts). It needs one earlier Maven build in the worktree (a surefire report) and Maven's `src/main/java` and `src/test/java` layout. Add this section to the project's `AGENTS.md` (adjust the path):
+Copy the claude-skills repo's `templates/fast-loop/` folder (in a clone, its `templates/` folder; in a plugin install, the `templates/` folder beside the skills folders) next to the work (the repo's `tools/fast-loop/`, or the session scratchpad when the repo should not carry scripts). It needs one earlier Maven build in the worktree (a surefire report) and Maven's `src/main/java` and `src/test/java` layout. Add this section to the project's `AGENTS.md` (adjust the path):
 
 ```markdown
 ## Fast loop and parallel agents
