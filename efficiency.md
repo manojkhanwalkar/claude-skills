@@ -51,3 +51,9 @@ None of these rules relaxes a gate; they only change how much work is spent reac
 - The security checks still run whenever the diff can trigger them, and a security-looking finding is never waived by a self-review.
 - A grouped Dependabot PR with a major version, a breaking change in its notes, a failing check or a security advisory gets a full review, as before.
 - The gating passes keep the strongest model: the independent review of 250+ line PRs, the security pass, `concurrency-audit` and `api-audit`. Every change a cheaper model writes still goes through that review.
+
+## Fast loops and parallel agents (rule 13)
+
+- Iterate and mutation-check without Maven (`templates/fast-loop/`): `javac` on the changed files plus the JUnit launcher, seconds per run; Maven only for the gates. A coder runs 8 mutation checks on the riskiest rules, a mutant counts as killed only with a named assertion failure, and the independent reviewers run the rest.
+- Run independent examples in parallel, one worktree per agent, about 3 agents at most, with every Maven call through `mvnslot.sh` (two slots). The orchestrator cherry-picks the finished branches onto the batch branch.
+- Nothing is relaxed: CI still runs the full suite and the coverage gate on every PR, and the review, security and style gates are unchanged.
