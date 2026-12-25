@@ -1,2 +1,2 @@
-[{"name":"inbox-cap-removed","file":"src/main/java/com/learning/agents/harness/core/Steering.java","old":"if (inbox.size() >= MAX_INBOX) {","new":"if (inbox.size() >= MAX_INBOX * 100) {"},
- {"name":"bad","file":"src/main/java/com/learning/agents/harness/core/Steering.java","old":"nonexistent text","new":"x"}]
+[{"name":"cap-removed","file":"src/main/java/com/example/Inbox.java","old":"if (size >= MAX_SIZE) {","new":"if (size >= MAX_SIZE * 100) {"},
+ {"name":"bad-pattern","file":"src/main/java/com/example/Inbox.java","old":"text that does not occur","new":"x"}]

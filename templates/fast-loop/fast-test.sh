@@ -27,8 +27,8 @@ if [ ! -d "$BASE" ]; then
   SRC=$(mktemp -d "$HERE/src.XXXXXX")
   git archive HEAD src | tar -x -C "$SRC"
   ( cd "$SRC" && find src/main/java src/test/java -name '*.java' > files.txt && javac -proc:none -nowarn -d "$BASE.tmp" -cp "$DEPS" @files.txt 2>&1 | grep -E "error" | head -10 )
-  [ -f "$BASE.tmp/com/learning/agents/OllamaConfig.class" ] || { echo "baseline compile failed"; rm -rf "$SRC" "$BASE.tmp"; exit 2; }
-  mkdir -p "$BASE" && cp -r "$BASE.tmp"/com "$BASE"/ && rm -rf "$BASE.tmp"
+  [ -n "$(find "$BASE.tmp" -name '*.class' -print -quit)" ] || { echo "baseline compile failed"; rm -rf "$SRC" "$BASE.tmp"; exit 2; }
+  mkdir -p "$BASE" && cp -r "$BASE.tmp"/. "$BASE"/ && rm -rf "$BASE.tmp"
   [ -d "$WT/src/main/resources" ] && true
   rm -rf "$SRC"
 fi

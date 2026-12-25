@@ -1,11 +1,11 @@
 # Common brief for coder agents (Java/Maven coder brief)
 
-Repo: /home/manoj/IdeaProjects/LearningAboutAgents (Java 26, LangChain4j, Maven wrapper). Work ONLY in the git worktree you are given. Do NOT switch branches in the main checkout, do NOT push, do NOT open a PR. Leave exactly TWO new commits. TIME BOX: 40 minutes of ACTIVE time from your start (the machine can suspend: ignore wall-clock jumps). Budget: code+tests 15 min, mutants 8 min, docs 10 min, final verify 5 min. Hand back by then even if partial, saying exactly what is missing.
+Repo: the project named in your task (Java and the Maven wrapper). Work ONLY in the git worktree you are given. Do NOT switch branches in the main checkout, do NOT push, do NOT open a PR. Leave exactly TWO new commits. TIME BOX: 40 minutes of ACTIVE time from your start (the machine can suspend: ignore wall-clock jumps). Budget: code+tests 15 min, mutants 8 min, docs 10 min, final verify 5 min. Hand back by then even if partial, saying exactly what is missing.
 
 ## Hard rules
 - Foreground commands only; never start background commands. NEVER pkill/kill other agents' processes. NEVER `git stash` (an unrelated stash exists in this repo).
 - Maven: every Maven call goes through the slot wrapper so at most two builds run on the machine: `templates/fast-loop/mvnslot.sh timeout -s KILL 150 ./mvnw -q <goals>` (keep each call under 150 s). Run at most ONE Maven call of your own at a time.
-- NEVER run anything against Ollama (placeholder + unit tests only).
+- Never run anything against a real model server or other external service unless the task says so (scripted placeholders and unit tests only).
 - Another coder works in a different worktree at the same time; never touch files outside your worktree and the scratchpad.
 
 ## Fast inner loop (use it for ALL iteration and ALL mutation checks; Maven only for the final gates)
@@ -26,6 +26,6 @@ Follow the repo's own conventions from AGENTS.md (for example how samples take t
 Read first: AGENTS.md, the code your example builds on, and the neighbouring chapters of the guide (style, trace format, 'scripted run' wording, honest limits). The spec for the example is given in your task.
 
 ## Deliverables
-Commit 1: 'Add <sample name> sample (chapter N)' = code + tests + the README.md row, EXACTLY the spec's README row text (table style of the neighbouring harness rows). Commit 2: 'Docs: chapter N <name>, Part 16, chapter maps and glossary' = chapter N in docs/part16-harness-engineering.md (Mermaid diagram, the REAL output of `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.harness.<Class>` (placeholder only, say it is a scripted run, not a measurement), honest limits), ONE trailing `## Check yourself` heading in that file (add chapter N's questions BEFORE the 'Chapters 73 to 77 together' block that lives at the end, under the same single heading; never a second heading), chapter-map rows in docs/README.md and docs/agent-concepts.md, extend the Part 16 description and 'shorter path' text the way earlier docs commits did, glossary terms in docs/glossary.md. Both commit messages end with the trailer `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
+Commit 1: '<what you added>' = code + tests + the README row exactly as the spec gives it. Commit 2: 'Docs: <chapter or page>' = the docs the spec asks for (diagram, the REAL output of running the sample with its scripted placeholder (say it is a scripted run, not a measurement), honest limits, the repo's single self-check section, indexes and glossary), kept in the repo's existing style. Both commit messages end with the repo's required attribution trailer.
 Gates before handing back: `spotless:apply` clean, `checkstyle:check` clean, then ONE unfiltered `./mvnw -q verify` through mvnslot.sh writing to the log file named in your task (`> LOG 2>&1`, then `echo exit=$?`: must be 0; if the call is moved to the background poll the log with short foreground sleeps). Note: the build is slower now (CI is the full suite): do not run the full suite more than once.
 Final report (under 35 lines): two commit SHAs, test count, coverage of new classes, real placeholder output summary, how each ambiguous spec point was resolved, the 8 mutants with failing test names, anything not done.
