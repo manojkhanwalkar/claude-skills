@@ -1,0 +1,24 @@
+# Fast loop and parallel agents (Java and Maven)
+
+Backs rule 13 in `~/.claude/CLAUDE.md`. Copy this directory next to the work (for example into the session scratchpad) and run it in place.
+
+| File | What it does |
+|---|---|
+| `fast-test.sh <worktree> <TestClass>...` | Compiles only the sources that differ from `HEAD` with `javac` (no Error Prone, no Checkstyle) against a cached baseline of `HEAD`, runs the named JUnit classes with the launcher, prints failing test names. About 3 s per run after a one-time baseline compile of about 20 s. Exit 0 passed, 1 tests failed, 2 setup problem, 3 compile error. Writes only under this directory. |
+| `RunTests.java` | The small JUnit launcher `fast-test.sh` compiles and runs. |
+| `fast-mutate.py <worktree> <mutants.json> <TestClass>...` | Applies each mutant in turn (JSON list of `name`, `file`, `old`, `new`; `old` must occur exactly once), runs `fast-test.sh`, restores the file in a `finally` block, prints `KILLED by <test names>`, `SURVIVED`, `COMPILE-FAIL` or `BAD-PATTERN`. See `example.json`. |
+| `mvnslot.sh <command...>` | Runs the command while holding one of two `flock` slots, so at most two Maven builds run at once (a third caused out-of-memory kills, exit 137, on 8 cores and 30 GB). Waits up to 20 minutes for a slot. |
+| `BRIEF-COMMON.md` | The shared part of a coder agent's prompt: hard rules, the fast loop, the 8-mutant policy, style, deliverables and the report format. |
+
+## Rules these tools serve
+
+- A coder runs 8 mutation checks on the riskiest rules; a mutant counts as killed only with a named assertion failure; independent reviewers run the rest.
+- Iteration and mutation checks use the fast loop; Maven runs only for the gates: formatter, Checkstyle and Error Prone, the touched tests and one full `verify` per example or batch.
+- Independent examples run in parallel, one worktree per agent (up to about 3 agents), every Maven call through `mvnslot.sh`. The orchestrator cherry-picks the finished branches onto the batch branch and resolves the docs conflicts.
+- CI is unchanged: the full suite and the coverage gate run on every pull request.
+
+## Needs
+
+- A Maven project with JUnit 5/6 and one earlier Maven build in the worktree (`fast-test.sh` reads the dependency jars from a surefire report in `target/surefire-reports`).
+- Commit the code before running mutants, so the baseline includes it.
+- The class-path layout is Maven's: `src/main/java`, `src/test/java`. Other build tools need their own version of the inner loop.

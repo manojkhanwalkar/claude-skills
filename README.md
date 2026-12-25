@@ -275,7 +275,7 @@ tools/run_tests.sh
 python3 -I -m unittest discover -s <skill>/scripts -p 'test_*.py'
 ```
 
-`templates/` holds files the rules in `~/.claude/CLAUDE.md` tell every project to copy, such as `artifact-cleanup.yml`.
+`templates/` holds files the rules in `~/.claude/CLAUDE.md` tell every project to copy, such as `artifact-cleanup.yml`, and the Java and Maven tools behind rule 13 in `templates/fast-loop/` (a no-Maven test and mutation loop, a two-slot Maven lock wrapper and the shared coder brief).
 
 ## Change log
 
@@ -283,6 +283,7 @@ Every merged pull request, newest merge first.
 
 | Date | PR | Change |
 |---|---|---|
+| 2026-12-25 | [#103](https://github.com/manojkhanwalkar/claude-skills/pull/103) | Add `templates/fast-loop/` for rule 13: `fast-test.sh` and `fast-mutate.py` run changed tests and mutation checks with `javac` and the JUnit launcher in seconds instead of a Maven run, `mvnslot.sh` caps Maven at two builds with `flock`, and `BRIEF-COMMON.md` is the shared coder brief (8 mutation checks on the riskiest rules, parallel agents in separate worktrees); `efficiency.md` gets the matching rules. |
 | 2026-12-24 | [#102](https://github.com/manojkhanwalkar/claude-skills/pull/102) | emulator-fidelity learns the agent round loop from a 90-issue deep dive (plugin 1.13.2): round and tool-call caps in the prompt and how to raise them, the stop rule, extending or resuming an agent, status checks, filing agent reports as written when the user says not to reproduce, and stopping on contradictions |
 | 2026-12-23 | [#101](https://github.com/manojkhanwalkar/claude-skills/pull/101) | emulator-fidelity learns from a 50-issue deep dive (plugin 1.13.1): new `references/deep-hunt.md` (fuzz validation from the API models and file grouped issues, authorization matrix, semantic checks, parallel subagent hunts that never file, pre-filing checks, practical traps); subagent reports are never the user's approval |
 | 2026-12-06 | [#100](https://github.com/manojkhanwalkar/claude-skills/pull/100) | Add logic-flaw-audit (plugin 1.13.0): business-logic, authorization and malicious-code flaws (CWE-840, 639, 862, 915, 367, 506), the class Corgea's BLAST targets, each proved by a runtime test through the real entry point and fixed with it; per-stack grep leads in `references/leads.md`. pr-review runs it with `--diff --report-only` when a diff touches authorization, money, limits, state or request binding; listed in AUDIT-CONTRACT, CONVENTIONS, efficiency.md, the security category and the tour. |
