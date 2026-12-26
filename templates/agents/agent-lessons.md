@@ -11,3 +11,18 @@ Copy to `docs/agent-lessons.md` and add a line each time an independent review f
 7. **PR text is measured:** the coverage the tool reports, the real test count, the mutants killed by a named assertion.
 8. **Merge conflicts** in append-only files (deviation logs, README tables) keep both sides' rows.
 9. **Never mutate the worktree;** mutate a scratch copy.
+
+## Bug classes reviewers keep finding in agent and LLM code
+
+From a dozen independent reviews in LearningAboutAgents. Put the list in the builder's brief as "avoid these" and in the reviewer's as "hunt for these"; a reviewer reproduces each finding with a failing test before fixing it.
+
+1. **Fail-open parsing.** A marker matched loosely lets bad output through (`NEED_DOCS.`, `**NEED_DOCS**`, a refusal matched with `startsWith`). Match a label only at the start of a line, and make anything unreadable take the cautious path.
+2. **Substring on the whole reply.** Deciding with `indexOf("FINAL:")` anywhere in a reply is wrong when the text says "before my FINAL: answer". The first line that starts with a label decides.
+3. **A join that merges items.** Joining sentences with a space ran list items into one over-long sentence that passed the cap. Join so that splitting returns the same items; treat anything past a cap as unsupported instead of dropping it.
+4. **A cap on one path only.** Put each cap in one place that every path goes through.
+5. **A lookup that trusts the data.** A hit's id and trust label came from the hit itself. Take label and trust from the source, validate ids against a pattern, let the first source to return an id own it.
+6. **Docs that promise more than the code.** Write what the code does, name the exceptions, and have the reviewer read each claim against the code.
+7. **Doc numbers that do not match the run.** Run the sample, copy the numbers, and have the reviewer re-run it after their fixes.
+8. **Work that continues after a deadline.** Check interruption and the deadline before every call; shut executors down on every path.
+9. **Division and bounds.** Hold ratios as integers and compare by cross-multiplication; check zero and range.
+10. **A test that passes without the behaviour.** Ask of each test: what breaks if I remove the fix?
