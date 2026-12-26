@@ -283,6 +283,7 @@ Every merged pull request, newest merge first.
 
 | Date | PR | Change |
 |---|---|---|
+| 2026-12-26 | [#107](https://github.com/manojkhanwalkar/claude-skills/pull/107) | `templates/agents/agent-lessons.md` gains the ten bug classes reviewers keep finding in agent and LLM code (rule 16). |
 | 2026-12-26 | [#106](https://github.com/manojkhanwalkar/claude-skills/pull/106) | Add `templates/agents/` for rule 15 (plugin 1.13.6): `task-builder`, `task-reviewer` and `task-fixer` subagent definitions (own prompt, tools and model; summary-only replies; depth 1), a starter `agent-lessons.md`, an `AGENTS.md` orchestration section and a README with set-up steps; `efficiency.md` row 20. |
 | 2026-12-25 | [#104](https://github.com/manojkhanwalkar/claude-skills/pull/104) | java-style learns rule 13 (plugin 1.13.4): Phase 2 step 6 copies `templates/fast-loop/` into Maven projects and adds a "Fast loop and parallel agents" section to the project's `AGENTS.md` (text in `references/setup.md`); the report says whether it was added or skipped (Gradle). |
 | 2026-12-25 | [#103](https://github.com/manojkhanwalkar/claude-skills/pull/103) | Add `templates/fast-loop/` for rule 13 (plugin 1.13.3): `fast-test.sh` and `fast-mutate.py` run changed tests and mutation checks with `javac` and the JUnit launcher in seconds instead of a Maven run, `mvnslot.sh` caps Maven at two builds with `flock`, and `BRIEF-COMMON.md` is the shared coder brief (8 mutation checks on the riskiest rules, parallel agents in separate worktrees); `efficiency.md` gets the matching rules. |
