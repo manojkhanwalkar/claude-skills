@@ -275,7 +275,7 @@ tools/run_tests.sh
 python3 -I -m unittest discover -s <skill>/scripts -p 'test_*.py'
 ```
 
-`templates/` holds files the rules in `~/.claude/CLAUDE.md` tell every project to copy, such as `artifact-cleanup.yml`, and the Java and Maven tools behind rule 13 in `templates/fast-loop/` (a no-Maven test and mutation loop, a two-slot Maven lock wrapper and the shared coder brief), and the orchestrator structure behind rule 15 in `templates/agents/` (a builder, a report-only reviewer and a fixer as subagent definition files, a lessons file and an `AGENTS.md` section).
+`templates/` holds files the rules in `~/.claude/CLAUDE.md` tell every project to copy, such as `artifact-cleanup.yml` and `dependabot-automerge.yml` (GitHub auto-merges green Dependabot minor and patch groups once required checks pass, and labels majors `needs-full-review`), and the Java and Maven tools behind rule 13 in `templates/fast-loop/` (a no-Maven test and mutation loop, a two-slot Maven lock wrapper and the shared coder brief), and the orchestrator structure behind rule 15 in `templates/agents/` (a builder, a report-only reviewer and a fixer as subagent definition files, a lessons file and an `AGENTS.md` section).
 
 ## Change log
 
@@ -283,6 +283,7 @@ Every merged pull request, newest merge first.
 
 | Date | PR | Change |
 |---|---|---|
+| 2026-12-26 | [#108](https://github.com/manojkhanwalkar/claude-skills/pull/108) | Add `templates/dependabot-automerge.yml` (plugin 1.13.8): a `pull_request_target` workflow, limited to Dependabot, that turns on squash auto-merge for groups whose updates are all minor or patch and labels the rest `needs-full-review`; it never checks out PR code, and its action is pinned to a SHA. Rule 8 points to it. |
 | 2026-12-26 | [#107](https://github.com/manojkhanwalkar/claude-skills/pull/107) | `templates/agents/agent-lessons.md` gains the ten bug classes reviewers keep finding in agent and LLM code (rule 16). |
 | 2026-12-26 | [#106](https://github.com/manojkhanwalkar/claude-skills/pull/106) | Add `templates/agents/` for rule 15 (plugin 1.13.6): `task-builder`, `task-reviewer` and `task-fixer` subagent definitions (own prompt, tools and model; summary-only replies; depth 1), a starter `agent-lessons.md`, an `AGENTS.md` orchestration section and a README with set-up steps; `efficiency.md` row 20. |
 | 2026-12-25 | [#104](https://github.com/manojkhanwalkar/claude-skills/pull/104) | java-style learns rule 13 (plugin 1.13.4): Phase 2 step 6 copies `templates/fast-loop/` into Maven projects and adds a "Fast loop and parallel agents" section to the project's `AGENTS.md` (text in `references/setup.md`); the report says whether it was added or skipped (Gradle). |
