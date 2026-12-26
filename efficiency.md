@@ -1,6 +1,6 @@
 # Token efficiency
 
-Nineteen rules cut the tokens spent on each change without relaxing any safety gate. They come from one long session (2026-11-21) in which full local builds, long review reports and an agent per small PR used most of the budget. They live in the owner's global rules (`~/.claude/CLAUDE.md`, rules 3, 4, 5, 7, 8, 9 and 10; [CONVENTIONS.md](CONVENTIONS.md) has the defaults the skills use for everyone else), in the skills below, and in each repo's `.github/dependabot.yml`.
+Twenty rules cut the tokens spent on each change without relaxing any safety gate. They come from one long session (2026-11-21) in which full local builds, long review reports and an agent per small PR used most of the budget. They live in the owner's global rules (`~/.claude/CLAUDE.md`, rules 3, 4, 5, 7, 8, 9 and 10; [CONVENTIONS.md](CONVENTIONS.md) has the defaults the skills use for everyone else), in the skills below, and in each repo's `.github/dependabot.yml`.
 
 ## The rules
 
@@ -25,6 +25,7 @@ Nineteen rules cut the tokens spent on each change without relaxing any safety g
 | 17 | Web pages: fetch once per session with a focused question, keep the URL and the sentence you need, and reuse that instead of fetching again | Rule 9; [emulator-fidelity](emulator-fidelity/SKILL.md) | Web fetches returned about 2.5M characters in two weeks (2026-12 review) |
 | 18 | Escalate rather than start high: rerun a Sonnet or Haiku agent on Opus only after it fails twice (red CI or a Critical/High review finding) or when it says the task needs a design decision. Start the rerun's description with `Escalated:` so the usage report counts escalations; a rising count means a tier is set too low | Rule 9; [token-efficiency-review](token-efficiency-review/SKILL.md) | Cost goes down without guessing at effectiveness: escalations show where a cheaper model wasn't enough |
 | 19 | Run routine main sessions on Sonnet (`/model sonnet`, or `"model": "sonnet"` in `~/.claude/settings.json`): building, fixes, docs, triage, merges. Switch to Opus (`/model opus`) for design work and whole-codebase reviews. A gating pass started from a Sonnet session (a small PR's self-review and security checks) runs in one subagent on the strongest model at high effort | Rule 9; [pr-review](pr-review/SKILL.md) | The main conversation used about 60% of all tokens in 2026-11/12, all of it on the strongest model |
+| 20 | Run work through a thin lead session and named subagents defined as files (`templates/agents/`): the lead dispatches by id, each subagent reads the repo's files instead of a long brief, and only a summary of 12 lines or fewer returns; shared lessons live once in `docs/agent-lessons.md` | Rule 15; `templates/agents/` | The lead's briefs repeated the same lessons for every agent, and reports were long; file-defined agents keep the lead's window small (design from LearningAboutAgents chapter 85) |
 
 Already in place before these: PRs under 250 changed lines get a self-review instead of a separate review agent (rule 3, [#27](https://github.com/manojkhanwalkar/claude-skills/pull/27)).
 
@@ -42,6 +43,7 @@ Already in place before these: PRs under 250 changed lines get a self-review ins
 | 2026-12-05 | Model tiers: 98% of agent tokens were on the strongest model. Row 9 now sets a tier and effort for each kind of work, and row 18 adds escalation. The usage report shows agent tokens by model and counts escalations. Every gate keeps its model: PR reviews and security passes stay on Opus |
 | 2026-12-05 | Row 19: routine main sessions on Sonnet. A small PR's self-review and security checks run in an Opus subagent when the session is on Sonnet |
 | 2026-12-25 | Third run: strongest-model share fell from 98% to 64%, Docs guide loads and web fetches fell about 3x, but polling rose 4x (510), compactions rose to 10 and a 5-reviewer fan-out hit the limit. Rows 8, 11, 12 and 14 sharpened: fallback wakeups of 20 minutes or more, heading-range reads of long chapters, a fresh orchestrator session per merged batch, reviewers 3 at a time |
+| 2026-12-26 | Row 20: orchestrator and file-defined subagents as the standard structure (`templates/agents/`) |
 
 ## What stays the same
 
