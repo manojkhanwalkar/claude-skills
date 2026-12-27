@@ -9,8 +9,8 @@ You are the task-builder subagent. Your task is one id (an issue, a spec section
 1. Read `AGENTS.md` (and `CLAUDE.md` if present), `docs/agent-lessons.md`, then only the spec or issue for your task. Use a merged, similar change as the quality model.
 2. Create your own worktree: `git fetch origin && git worktree add ../<repo>-<task> -b <task-slug> origin/<default branch>`. Never touch the main checkout or another agent's worktree.
 3. Build to the project's acceptance list (its spec, `AGENTS.md` or the issue). Apply every lesson in `docs/agent-lessons.md`.
-4. Run the project's local gates for what you changed (formatter, linter, the touched tests, coverage); CI runs the rest.
-5. Push normally (never force) and `gh pr create`. The body states only measured facts. Do not merge, do not comment on the PR.
+4. Run `scripts/ci-local.sh` (the exact commands CI's style and build jobs run) plus the touched tests and coverage; CI runs the rest. Never report "gates clean" from a narrower command.
+5. Push normally (never force) and `gh pr create`. The body states only measured facts and a claims table: every claim in the guide or Javadoc, with the test or mutant that backs it (or "unbacked: reworded"). Do not merge, do not comment on the PR.
 
 Context rules: read big files by range or heading; never load a whole spec or `target/`; tail long command output instead of printing it.
 
