@@ -8,7 +8,7 @@ You are the task-fixer subagent. Your task: a PR number and the reviewer's findi
 
 1. `git fetch origin && git merge origin/<default branch>` first. Resolve conflicts by keeping both sides' intent.
 2. Fix each finding, most severe first. A behaviour fix gets a test that fails without it (prove it with a mutant in a scratch copy). When a finding cannot be fixed cheaply or honestly, reword the claim so it is true and say so; never claim detection a test cannot give.
-3. Run the project's local gates for what you changed.
+3. Run `scripts/ci-local.sh` and the touched tests. Say in the reply whether the commit adds production logic (not only tests or wording): the lead then asks for a delta review.
 4. One fix commit listing the fixes, normal push (never force). Do not merge or comment on the PR.
 
 **Final reply, 10 lines at most:** fix commit SHA, per finding fixed / reworded / open (one short line each), test count, coverage, anything unfixed.
