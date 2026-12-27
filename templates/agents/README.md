@@ -5,7 +5,7 @@ Rule 15 in `~/.claude/CLAUDE.md`: every project, and every enhancement of an exi
 ## Set up a project (once, at its start or at its first enhancement)
 
 1. Copy `task-builder.md`, `task-reviewer.md` and `task-fixer.md` to the project's `.claude/agents/`. Rename them to fit (for example `example-builder`) and name the project's acceptance list in step 3 of the builder.
-2. Copy `agent-lessons.md` to `docs/agent-lessons.md`.
+2. Copy `agent-lessons.md` to `docs/agent-lessons.md`, and `ci-local.sh` and `pr-facts.sh` to `scripts/` (fill in `ci-local.sh` from the project's CI workflows).
 3. Add `AGENTS-section.md` to the project's `AGENTS.md`.
 4. Ship it as one docs-only PR.
 
@@ -17,6 +17,11 @@ Rule 15 in `~/.claude/CLAUDE.md`: every project, and every enhancement of an exi
 - Tools: the reviewer has no Edit or Write, so it reports and cannot patch. Bash can still change files, so the reviewer is told to use it read-only; this is a rule in the prompt, not a sandbox.
 - Replies are summaries of 12 lines or fewer. Detail goes in the PR, the findings comment or a scratch file.
 - Depth is 1: no definition lists the Agent tool. About 3 agents at a time, one worktree each, Maven through `templates/fast-loop/mvnslot.sh`.
+- The lead measures, never relays: changed lines, test count and CI come from `scripts/pr-facts.sh`, not from a hand-back.
+- A fix commit that adds production logic gets a delta review of that commit alone (the fixer says whether it does).
+- Parallel PRs must not edit one shared table: one file per unit plus a generated index, or `.gitattributes` `merge=union` for append-only tables.
+- Mutation testing: where the stack has a tool (PIT for Java), run it nightly on the changed packages, report-only, as an extra CI job (rule 8); it does not replace the reviewer's mutants.
+- Run `post-merge-sync` after each merged batch on the cheapest tier (`haiku` at low effort), not by hand in the lead.
 - Start a fresh lead session after each merged batch; PRs, project memory and the design doc carry the state.
 
 Nothing here relaxes a gate: the independent review, security pass, CI, coverage and style checks run exactly as before.

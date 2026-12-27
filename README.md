@@ -283,6 +283,7 @@ Every merged pull request, newest merge first.
 
 | Date | PR | Change |
 |---|---|---|
+| 2026-12-26 | [#110](https://github.com/manojkhanwalkar/claude-skills/pull/110) | Lessons from the lockfree-handbook run (plugin 1.13.10): `templates/agents/` gains `ci-local.sh` and `pr-facts.sh` templates, five new bug classes (a local gate that is not CI's, claims without tests, relayed numbers, unreviewed fixes, shared tables), a claims table in the builder and reviewer steps, and README guidance (delta re-review, per-unit files, nightly mutation, cheap-tier sync); `efficiency.md` row 21. |
 | 2026-12-26 | [#109](https://github.com/manojkhanwalkar/claude-skills/pull/109) | `templates/dependabot-automerge.yml` runs on `pull_request` with a `github.actor` check instead of `pull_request_target` (plugin 1.13.9): the first version ended in `startup_failure` runs on every PR; the fixed workflow shows the job skipped on non-Dependabot PRs. |
 | 2026-12-26 | [#108](https://github.com/manojkhanwalkar/claude-skills/pull/108) | Add `templates/dependabot-automerge.yml` (plugin 1.13.8): a `pull_request` workflow, limited to Dependabot, that turns on squash auto-merge for groups whose updates are all minor or patch and labels the rest `needs-full-review`; it never checks out PR code, and its action is pinned to a SHA. Rule 8 points to it. |
 | 2026-12-26 | [#107](https://github.com/manojkhanwalkar/claude-skills/pull/107) | `templates/agents/agent-lessons.md` gains the ten bug classes reviewers keep finding in agent and LLM code (rule 16). |
