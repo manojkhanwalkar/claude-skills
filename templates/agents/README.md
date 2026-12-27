@@ -5,7 +5,7 @@ Rule 15 in `~/.claude/CLAUDE.md`: every project, and every enhancement of an exi
 ## Set up a project (once, at its start or at its first enhancement)
 
 1. Copy `task-builder.md`, `task-reviewer.md` and `task-fixer.md` to the project's `.claude/agents/`. Rename them to fit (for example `example-builder`) and name the project's acceptance list in step 3 of the builder.
-2. Copy `agent-lessons.md` to `docs/agent-lessons.md`, and `ci-local.sh` and `pr-facts.sh` to `scripts/` (fill in `ci-local.sh` from the project's CI workflows).
+2. Copy `agent-lessons.md` to `docs/agent-lessons.md`, and `ci-local.sh`, `pr-facts.sh` and `wait-ci.sh` to `scripts/` (fill in `ci-local.sh` from the project's CI workflows).
 3. Add `AGENTS-section.md` to the project's `AGENTS.md`.
 4. Ship it as one docs-only PR.
 
@@ -21,7 +21,9 @@ Rule 15 in `~/.claude/CLAUDE.md`: every project, and every enhancement of an exi
 - A fix commit that adds production logic gets a delta review of that commit alone (the fixer says whether it does).
 - Parallel PRs must not edit one shared table: one file per unit plus a generated index, or `.gitattributes` `merge=union` for append-only tables.
 - Mutation testing: where the stack has a tool (PIT for Java), run it nightly on the changed packages, report-only, as an extra CI job (rule 8); it does not replace the reviewer's mutants.
+- Wait for CI with `scripts/wait-ci.sh <pr>`, one call per PR, not a sleep plus `--watch` plus retries (E8).
+- After a usage-limit stop, resume the stopped agents once and start no new agent until the reset (E14).
 - Run `post-merge-sync` after each merged batch on the cheapest tier (`haiku` at low effort), not by hand in the lead.
-- Start a fresh lead session after each merged batch; PRs, project memory and the design doc carry the state.
+- Start a fresh lead session after each merged batch, after about 8 merged PRs, or after any compaction, with a `resume-here` memory (open PRs, running agents, next step); PRs, project memory and the design doc carry the state.
 
 Nothing here relaxes a gate: the independent review, security pass, CI, coverage and style checks run exactly as before.
