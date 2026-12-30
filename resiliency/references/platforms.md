@@ -27,7 +27,7 @@ Use it when the project already does. Its defaults differ from what the names su
 
 ## JDK `HttpClient`
 
-`HttpClient.newBuilder().connectTimeout(...)` covers connecting only; `HttpRequest.newBuilder().timeout(...)` covers until the response headers arrive, not the body. Bound a streamed body read yourself. No built-in retry for application errors.
+`HttpClient.newBuilder().connectTimeout(...)` covers connecting only; `HttpRequest.newBuilder().timeout(...)` covers until the response headers arrive, not the body, up to JDK 25; from JDK 26 the built-in client counts until the body is consumed, so give a streamed call (SSE, an LLM reply) a longer limit. Up to JDK 25, bound a streamed body read yourself. No built-in retry for application errors.
 
 ## AWS SDK for Java v2
 

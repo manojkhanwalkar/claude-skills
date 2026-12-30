@@ -34,7 +34,7 @@ class ApiErrors extends ResponseEntityExceptionHandler {   // handles framework 
 }
 ```
 
-Set `spring.mvc.problemdetails.enabled=true` (or extend `ResponseEntityExceptionHandler` as above) and `server.error.include-stacktrace=never`.
+Set `spring.mvc.problemdetails.enabled=true` (or extend `ResponseEntityExceptionHandler` as above) and `spring.web.error.include-stacktrace=never` (Boot 4; `server.error.include-stacktrace` on Boot 3).
 
 ## Created with Location
 
@@ -51,7 +51,6 @@ ResponseEntity<OrderDto> create(@Valid @RequestBody CreateOrder req, UriComponen
 ```java
 record CursorPage<T>(List<T> items, String next) {}      // next: opaque, null on the last page
 
-@Validated                                                // needed for @Max on a parameter before Spring 6.1
 @RestController
 class OrderController {
     @GetMapping("/orders")
@@ -62,6 +61,8 @@ class OrderController {
 }
 // response: { "items": [ … ], "next": "eyJpZCI6IjEyMyJ9" }
 ```
+
+Spring 6.1 and later check `@Min` and `@Max` on a parameter themselves and answer 400, as long as the class has no `@Validated`. Before 6.1, add `@Validated` to the class and map `ConstraintViolationException` to 400, or a bad `limit` answers 500.
 
 Not Spring Data's `Page<T>`: it serialises offset metadata (`totalElements`, `totalPages`) and runs a count query on every call. For keyset paging in Spring Data use `ScrollPosition` and `Window<T>` (3.1+), mapped to the envelope above; `spring.data.web.pageable.max-page-size=200` caps `Pageable` where offset paging is kept.
 

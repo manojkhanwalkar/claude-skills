@@ -23,7 +23,7 @@ It follows the audit contract (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`) for m
 | Tier | Model | Runs | Gate |
 |---|---|---|---|
 | **Deterministic** | A scripted fake per case (canned replies, canned tool calls) or the agent's deterministic fallback | Every PR, in CI, with the unit tests; no model server, no network, no cost | **Every case passes.** The model is fixed, so a failure is a regression in the code around it |
-| **Live** | The real model, at the production settings (model, temperature, prompts) | Only with `--live` and the user's say-so, on a schedule or before a release, never on every PR | **Pass rate ≥ 95%** per suite, **no case that passed on the baseline now fails**, and the budgets hold (definitions in `references/ci-gate.md`, "The gate") |
+| **Live** | The real model, at the production settings (model, temperature, prompts) | Only with `--live` and the user's say-so, on a schedule or before a release, never on every PR | **Pass rate ≥ 95%** per suite, **no case that passed on the baseline now fails**, every agreement rate meets its threshold, and the budgets hold (definitions in `references/ci-gate.md`, "The gate") |
 
 The deterministic tier checks the agent's handling of model output: parsing, validation, routing, tool execution, the fallback and the guard. The live tier checks the model's behaviour. Both use **the same golden cases**: a case that can't run deterministically records why.
 
@@ -103,7 +103,7 @@ A decision a caller acts on must not flip between runs of the same input.
 Read `references/ci-gate.md` now.
 
 1. **Deterministic tier in the PR's CI**, as ordinary tests (JUnit `@ParameterizedTest` over the golden files, or pytest parametrised over them): every case must pass, and behaviour coverage must meet the target.
-2. **Live tier** as a separate workflow (scheduled or manual, never on `pull_request`), with the model credentials in the repository's secrets and a hard spend cap. It compares against the committed **baseline** (`evals/baseline.json`: per case, pass or fail, agreement rate, tokens and latency) and fails on any of:
+2. **Live tier** as a separate workflow (scheduled or manual, never on `pull_request`), with the model credentials in the repository's secrets and a hard spend cap. It compares against the committed **baseline** (`evals/<agent>/baseline.json`: per case, pass or fail, agreement rate, tokens and latency) and fails on any of:
    - a pass rate under 95%;
    - a case that passed on the baseline and now fails;
    - an agreement rate under its threshold;

@@ -85,7 +85,7 @@ Public behaviour stays the same: no removed content, no changed URLs, no consent
 
 ## Phase 5 – Lighthouse CI (with `--ci`, after approval)
 
-Add Lighthouse CI so regressions fail the build: `lighthouserc.json` (collect from the built app with `staticDistDir` or `startServerCommand`, three runs per URL, the pages from Phase 2), assertions on the metrics and categories that pass today (set each budget just under the current median so it holds, then tighten as fixes land), resource-size budgets for scripts, images and total bytes, and a GitHub Actions workflow with actions pinned to commit SHAs and a read-only token, uploading reports as artifacts (temporary public storage only with the user's approval, since it publishes the report). `references/lighthouse.md` has the templates. When the repo has `.github/workflows/artifact-cleanup.yml`, add the new workflow to its `workflows:` list.
+Add Lighthouse CI so regressions fail the build: `lighthouserc.json` (collect from the built app with `staticDistDir` or `startServerCommand`, three runs per URL, the pages from Phase 2), assertions on the metrics and categories that pass today (set each budget just under the current median for scores and just above it for time and size limits, so it holds, then tighten as fixes land), resource-size budgets for scripts, images and total bytes, and a GitHub Actions workflow with actions pinned to commit SHAs and a read-only token, uploading reports as artifacts (temporary public storage only with the user's approval, since it publishes the report). `references/lighthouse.md` has the templates. When the repo has `.github/workflows/artifact-cleanup.yml`, add the new workflow to its `workflows:` list.
 
 ## Phase 6 – Report
 
