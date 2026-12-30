@@ -100,7 +100,7 @@ With `--report-only`, go to the report.
    ```bash
    bash "${CLAUDE_SKILL_DIR}/../templates/agents/wait-ci.sh" <n> -R <r> --head "$(git rev-parse HEAD)"
    ```
-   It judges the checks' JSON, never `gh`'s watcher exit code, and retries watcher errors with backoff; they never count as an attempt. `--head` is the commit just pushed (leave it out when watching a PR you haven't checked out), so an older head's green is never taken for it. A second argument sets the time limit in seconds (default 900). Read its exit code:
+   It judges the checks' JSON, never `gh`'s watcher exit code, and retries watcher errors with backoff; they never count as an attempt. `--head` is the commit just pushed (leave it out when watching a PR you haven't checked out), so an older head's green is never taken for it. A second argument sets the time limit in seconds (default 480, short of a 600-second foreground call). Read its exit code:
    | Exit | Meaning | Next |
    |---|---|---|
    | 0 | Every check passes or is skipped and the PR is `CLEAN` | Green |
