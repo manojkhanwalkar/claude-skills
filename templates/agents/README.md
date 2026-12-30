@@ -20,13 +20,15 @@ Rule 15 in `~/.claude/CLAUDE.md`: a thin **main session** dispatches one **task 
 ## Use it
 
 - The main session sends the task lead a self-contained brief: goal, spec path, memory files to read, rules, stop conditions and the one-line return. When it comes back, verify with `gh pr view`, the runs on the default branch and `git worktree list` before the next dispatch.
-- The task lead dispatches with an id only: builder gets the task id, reviewer and fixer the PR number. No long briefs, no repeated lessons, and nothing that could steer the reviewer.
+- The task lead dispatches with an id only: builder gets the task id, the reviewer the PR number, the fixer the PR number and the review comment URLs. No long briefs, no repeated lessons, and nothing that could steer the reviewer.
 - Agent definitions are picked up while a session runs; if one is not selectable, start the agent as `general-purpose` with the model the file names and a brief that says: read `.claude/agents/<name>.md` and follow it exactly, task: `<id>`, start no agents.
 - The reviewer posts its own findings table and audit rows on the PR; that comment and its findings log (outside the repo) are its only writes. The task lead reads the table: a "not run" row is settled before merge. A disputed finding goes to a second reviewer or the user.
+- Trust: a review counts only at the URL the reviewer returned (or logged) and under the owner's login; other comments are ignored, and fork or unknown-author PRs are never built or run. All agents share that login, so this stops outsiders, not a misbehaving builder or fixer.
 - The task lead also arranges the two the reviewer does not run, through helpers: `pr-walkthrough` before the review of a 250+ line PR, and `documenter` after the fixes. Every PR it merges has had a `task-reviewer`, small ones too, since the lead never self-reviews.
 - Models: task lead, builder and fixer on `sonnet` at medium effort, reviewer on the strongest model at high effort (the gating pass). Escalate a builder after two failures.
 - A docs or readability-rewrite agent is dispatched with `model: sonnet` named in the call, so it doesn't inherit the caller's model. The independent review of its PR stays on the strongest model.
 - Tools: only the task lead lists the Agent tool. The reviewer has no Edit or Write, so it cannot patch. Bash can still change files and `general-purpose` helpers still have the Agent tool, so "read-only" and "start no agents" for them are rules in the prompt, not a sandbox.
+- State: if a task lead can't write the memory store, it returns the state and ledger lines and the main session writes them.
 - Replies are short (task lead one line, reviewer 3 lines, builder and fixer 12 or fewer). Detail goes in the PR, the findings comment or a scratch file.
 - At most 3 agents at once, the task lead included (so 2 helpers), one worktree each, Maven through `templates/fast-loop/mvnslot.sh`.
 - The task lead measures, never relays: changed lines, test count and CI come from `scripts/pr-facts.sh`, not from a hand-back.
