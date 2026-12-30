@@ -168,6 +168,12 @@ class WaitCiTest(unittest.TestCase):
         self.assertEqual(2, self.run_script([PENDING], args=("7", "2"), slow=True)[0])
         self.assertLess(time.monotonic() - start, 10)
 
+    def test_default_limit_ends_before_a_600_second_foreground_call(self):
+        self.assertEqual(0, self.run_script([PENDING, GREEN])[0])
+        watch = [int(t.split()[0]) for t in self.timeouts if "--watch" in t]
+        self.assertEqual(1, len(watch))
+        self.assertTrue(420 < watch[0] <= 480, watch)
+
     def test_leading_zero_limit_is_decimal(self):
         self.assertEqual(2, self.run_script([PENDING, PENDING, GREEN], args=("7", "0"))[0])
         self.assertEqual(0, self.run_script([PENDING, GREEN], args=("7", "0900"))[0])

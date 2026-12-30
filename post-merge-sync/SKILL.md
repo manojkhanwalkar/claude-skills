@@ -16,7 +16,7 @@ It only records and tidies what was merged. It never changes product code, never
 - None → every PR merged into the default branch since the last sync recorded in memory, oldest first (Phase 1 step 3).
 - `--dry-run` → do Phases 1–2 and print the plan. Change nothing.
 - `--no-docs` → skip Phase 3 (design doc, diagram and the layout check); what the merges owe the doc and diagram is still recorded as pending.
-- `--docs` → the lead's half after delegated syncs: Phase 1 steps 1–2, then Phase 3 steps 1–3 for everything pending. No counters, layout or cleanup. A PR number is ignored.
+- `--docs` → the main session's half after delegated syncs: Phase 1 steps 1–2, then Phase 3 steps 1–3 for everything pending. No counters, layout or cleanup. A PR number is ignored.
 
 ## Who writes what
 
@@ -68,7 +68,7 @@ Skip with `--no-docs`.
 
 Work on the batch, not PR by PR: read the doc and the diagram once, make every PR's changes, and write each once (one docs `batch` call, one diagram publish), so several merges cost one round.
 
-**Delegated agent:** skip steps 1–3 and 5. In the project memory, add to the design-doc pending list one line per PR whose Phase 2 follow-up touches the doc or diagram (PR, merge SHA, sections, diagram pages), and put `Docs pending: #<n> …, lead runs /post-merge-sync --docs` at the top of the report. Then do step 4.
+**Delegated agent:** skip steps 1–3 and 5. In the project memory, add to the design-doc pending list one line per PR whose Phase 2 follow-up touches the doc or diagram (PR, merge SHA, sections, diagram pages), and put `Docs pending: #<n> …, main session runs /post-merge-sync --docs` at the top of the report. Then do step 4.
 
 1. **Design doc.** Load the `anthropic-skills:docs` skill (or only the docs connector's guide topics you need) once per session, before the first docs call, and don't reload it, and read the whole doc.
    - **Reconcile, don't only append.** Compare the whole doc with the code at `origin/<default>`, not just the sections this batch names: every command, flag, path, component, limit and count the code can settle. Fix what is stale, including drift from merges no sync recorded; report what you can't settle.
@@ -100,7 +100,7 @@ After the last PR:
    python3 -I "${CLAUDE_SKILL_DIR}/scripts/deep_review_due.py" --base <default>
    ```
    Write its `count` to memory as "merged since the last deep review". A deferral ends at the ceiling: `due` then stands whatever memory says. If the command fails, report "deep review: unknown" and why, never "not due".
-   **On `due`, don't start `deep-review` here:** return it to the caller as the report's first line, `Deep review: due (<count> code PRs since #<last>)`. The caller (the main session, the lead, or the skill that called this one) starts it once as its own task, on the model for whole-codebase reviews: a `deep-review/<date>` branch and a PR titled `Deep review: <date>` through `pr-review`. Run directly by the user in the main session, you are the caller: give the report, then start it. Never start it with `--dry-run`.
+   **On `due`, don't start `deep-review` here:** return it to the caller as the report's first line, `Deep review: due (<count> code PRs since #<last>)`. The caller (the main session, or the skill that called this one; a task lead only passes the line to the main session) starts it once as its own task, on the model for whole-codebase reviews: a `deep-review/<date>` branch and a PR titled `Deep review: <date>` through `pr-review`. Run directly by the user in the main session, you are the caller: give the report, then start it. Never start it with `--dry-run`.
 5. **Linked repos.** If this project is the source of a parity link (`Role: source` in its `## Parity link`, port-parity §Parity memory) and a PR changed the contract the port mirrors, add a line to that block's `Parity backlog` in this project's memory, in port-parity's format: `source PR #<n> (<short merge SHA>): <what changed>; affects <golden files or tests>; open` (`deferred` when parity work is deferred). For an older port without the block, add it to the memory's existing list of pending port items. A PR merged on the target side adds no backlog line. Then tell the user it needs porting through `port-parity` (or, where that skill isn't installed, a reviewed PR in the linked repo). If the memory records that the user deferred parity work, add the backlog line but don't propose acting now.
 6. **Last sync.** Record the last processed PR's number, merge SHA and `mergedAt`.
 7. Update memory files in place and never create a duplicate. Keep `MEMORY.md` as an index of one-line pointers.
@@ -126,7 +126,7 @@ Skip with `--no-cleanup`. For each merged PR's head branch `<b>`:
 
 Keep it short:
 - the PRs synced (number, title, merge SHA), or why one was skipped;
-- what changed in the design doc and diagram (sections and pages), why nothing did, or what is pending for the lead; anything pending after a refused write, with the prepared files' paths;
+- what changed in the design doc and diagram (sections and pages), why nothing did, or what is pending for the main session; anything pending after a refused write, with the prepared files' paths;
 - the layout check: paths missing or added, the docs PR it opened, or "layout current" or "no layout section";
 - the counters before and after, and whether a deep review is due, deferred, not due or unknown;
 - linked-repo items added to the backlog;
