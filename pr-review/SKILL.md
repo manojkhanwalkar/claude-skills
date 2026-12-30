@@ -163,12 +163,12 @@ Skip this phase with `--no-merge`, or if any Critical, High or Medium finding is
 1. **Bring the branch up to date before waiting**, so one CI run covers the head that merges. Read `gh pr view <n> --json mergeStateStatus,mergeable`.
    - **`BEHIND`:** run `gh pr update-branch <n>` (a merge; never `--rebase` on a shared branch), then `git pull --ff-only`. Re-run the changed modules' tests if the base's changes touch them.
    - **`DIRTY` (conflicts):** resolve them as `references/merge-states.md` says.
-2. **Wait for CI** on the pushed head with one background command that reports once: the watch loop in `fix-ci` (Phase 4, step 1). Judge the result from the checks' JSON, never from the watcher's exit code. A watcher error (GitHub unreachable, rate limit, "no checks reported" just after a push) is not a failure. Re-read the checks with backoff. Never treat it as red, and never as green either.
+2. **Wait for CI** on the pushed head with one background command that reports once: `bash "${CLAUDE_SKILL_DIR}/../templates/agents/wait-ci.sh" <n> -R <r> --head "$(git rev-parse HEAD)"`, the script `fix-ci` also uses. It retries watcher errors itself. Exit 1 is red; 2 is still pending (run it again; report a check still pending after an hour); 3 is a watcher problem (GitHub unreachable, rate limit, no checks registered, or the PR's head isn't the `--head` commit: compare it with `headRefOid`, then push or pull), never red and never green; 4 is green checks with a merge state that isn't `CLEAN` (step 3). Only 0 is ready to merge. A repository with no workflows skips the script and follows `references/merge-states.md`, "No checks at all".
    - No checks, a failing check or a flaky test: `references/merge-states.md`. Never merge on red, and never bypass required checks.
 3. **Check the merge state again** after CI is green; it must be `CLEAN`.
    - **`BEHIND` again** (the base moved during CI): update the branch and wait once more, as in steps 1 and 2.
    - `BLOCKED`, `UNSTABLE` or `UNKNOWN`: `references/merge-states.md`.
-4. Squash-merge and delete the branch: `gh pr merge <n> --squash --delete-branch`. Then update the local base branch (`git checkout <base> && git pull`). If the branch is checked out in another worktree, the merge still succeeds, but the local delete fails; leave that to `post-merge-sync`.
+4. Squash-merge and delete the branch: `gh pr merge <n> --squash --delete-branch --match-head-commit "$(git rev-parse HEAD)"`, so only the head that was checked merges. Then update the local base branch (`git checkout <base> && git pull`). If the branch is checked out in another worktree, the merge still succeeds, but the local delete fails; leave that to `post-merge-sync`.
 
 ## Final report to the user
 
