@@ -1,5 +1,6 @@
 #!/bin/bash
-# Fast inner loop, NO Maven: javac (no Error Prone, no Checkstyle) + JUnit launcher, prints failing test names.
+# Fast inner loop, NO Maven: javac (no Error Prone, no Checkstyle) + JUnit launcher, prints failing test names
+# (FAIL = assertion failure, ERROR = any other failure).
 # Usage: fast-test.sh <worktree> <fully.qualified.TestClass>...
 # - Dependency jars come from a surefire report of an earlier Maven build in the worktree.
 # - The baseline (all sources at HEAD) is compiled ONCE per commit into a cache dir; each call then
@@ -44,5 +45,5 @@ if [ -n "$FILES" ]; then
   [ "${PIPESTATUS[0]}" = 0 ] || { echo COMPILE-FAIL; exit 3; }
 fi
 RES="$WT/src/main/resources:$WT/src/test/resources"
-timeout -s KILL 120 java -cp "$OUT:$BASE:$RES:$DEPS:$HERE" RunTests "$@" 2>&1 | grep -E "^TESTS|^FAIL"
+timeout -s KILL 120 java -cp "$OUT:$BASE:$RES:$DEPS:$HERE" RunTests "$@" 2>&1 | grep -E "^TESTS|^FAIL|^ERROR"
 exit "${PIPESTATUS[0]}"
