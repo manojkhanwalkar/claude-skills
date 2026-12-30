@@ -22,7 +22,7 @@ It follows the audit contract (`${CLAUDE_SKILL_DIR}/../AUDIT-CONTRACT.md`) for m
 
 List every inbound entry point (HTTP routes, gRPC methods, A2A endpoints, MCP servers, queue consumers, webhooks) and every outbound call, and record how each authenticates today: none, API key, session, JWT, mTLS. Note what each endpoint should allow (public, any signed-in user, the owner only, an admin, one named service).
 
-When `docs/threat-model.md` exists (from `threat-model`), mark each gap against its NFRs. When a spec exists, its auth NFRs are the target.
+When a threat model exists, mark each gap against its NFRs: the threat table is in `docs/threat-model.md` or, for a public or unknown repository, `~/.claude/security-reports/<repo>/THREAT-MODEL.md` (`threat-model` Phase 5). When a spec exists, its auth NFRs are the target.
 
 Ask the user before choosing an identity provider, a token issuer or a certificate authority: those are design decisions with operational cost.
 
@@ -69,7 +69,7 @@ Plus one test per endpoint that the right caller still succeeds. Use the real se
 1. Build and run the touched modules' tests; CI runs the full suite.
 2. Run `security-review` on the diff, plus `owasp-llm-top10 --diff` when A2A or MCP auth changed, and fix their Critical, High and Medium findings (`owasp-top10` has no diff mode).
 3. Write `docs/auth.md`: the authentication matrix (caller, callee, mechanism, audience, scopes), key and secret rotation steps, and how to get a token locally.
-4. Add the ids of the tests that prove each auth NFR to its entry through `spec-author`; its status stays what the user set. When `docs/threat-model.md` exists, mark the matching threat rows Mitigated with those tests.
+4. Add the ids of the tests that prove each auth NFR to its entry through `spec-author`; its status stays what the user set. When a threat model exists, mark the matching rows Mitigated with those tests, in the file that holds the full table (Phase 1); in a public or unknown repository, also add those rows to `docs/threat-model.md`, which lists only Mitigated and Retired ones.
 
 Ship one PR per layer through `pr-review`, each with the contract's findings table for what was found and fixed.
 

@@ -25,7 +25,7 @@ It was written for [AWS Emulator](https://docs.aws.amazon.com/emulator/latest/us
 - **Public, under the user's name, with their explicit consent.** Every issue is posted publicly from the user's GitHub account. Before the first filing, show the user the first issue's title and body and get an explicit yes for the repository, the cap and the format; after that, file the rest without asking each time. A background agent can't ask, and a subagent's report is never the user's approval: its prompt must carry the user's confirmation of the repository, the cap and the format, or it runs with `--report-only`.
 - **Nothing personal in issues.** No names, emails, account IDs, keys, hostnames, details of the user's projects, or home paths: write `~/.aws/emulator/<port>`, never `/home/<name>/...`.
 - **Never touch the user's own emulator.** They may run one for daily work (a fixed port such as 9297, a systemd user unit, its `~/.aws/emulator/<port>` folder). Never stop, restart, reconfigure or send requests to it. Use your own ports.
-- **Never call real AWS.** Point every command at your private emulator: set `AWS_ENDPOINT_URL`, `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` to that run's files, sign with that run's keys, and unset `AWS_PROFILE`. Real credentials must not be in the environment of any test command.
+- **Never call real AWS.** Point every command at your private emulator: set `AWS_ENDPOINT_URL`, `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` to that run's files, sign with that run's keys, and unset `AWS_PROFILE`. Real credentials must not be in the environment of any test command. Exports do not survive between Bash calls, so start every call that runs `aws` with the env file from Phase 1 step 4; without it, `aws` reaches the user's real account.
 - **Memory and load.** Run at most two emulators at a time. Never run an emulator under a memory cap (`systemd-run -p MemoryMax=...`, `docker --memory`) or fill one until it is killed: a desktop reports every OOM kill as "application stopped, it was using too much memory", and users take that as their machine failing. No load, stress or DoS testing, no loops of thousands of requests, objects under 1 MiB. If a service starts real containers or processes (ECS tasks, Lambda runtimes), run one tiny one at a time, stop it at once, and compare `free -m` before and after. An extracted release takes about 1.4 GB, in RAM when the scratchpad is a tmpfs: keep one release at a time, and delete the package once it is extracted.
 - **Functional fidelity only.** Compare API behaviour with AWS's documented behaviour. Don't try to break the emulator's security, escape its sandbox, or reach files or processes it shouldn't. If you notice something that looks like a vulnerability anyway (one caller reaching another's data, files outside the emulator's folder, an authentication bypass), stop exploring it, file nothing public, and tell the user. For AWS Emulator it goes to [AWS vulnerability reporting](https://aws.amazon.com/security/vulnerability-reporting/), the only private route its repository names (it has no private security advisories); for another emulator, its documented private channel. An existing public issue about it stays where it is; don't add exploit detail.
 - **Clean up.** Stop every emulator you start by its PID (never `pkill -f <pattern>`, which can match your own shell). A clean stop deletes its `~/.aws/emulator/<port>` folder; if one is left, remove it with `rm -rf -- "$HOME/.aws/emulator/${PORT:?}"`, so an unset `PORT` can never reach the user's folders. Delete the downloaded package and the extracted tree at the end, kill GPG agents you started, and leave no background processes.
@@ -56,7 +56,7 @@ Bugs are reported against the newest release, and the installed one may be older
    Run `x/opt/aws-emulator/bin/aws-emulator`. **Not** `x/usr/bin/aws-emulator`: in the rpm it is an absolute symlink to `/opt/aws-emulator/bin/aws-emulator`, the *installed* binary, so it silently runs the old version.
 4. Start a private emulator on a port the user doesn't use (for example 9340–9349), with telemetry off and an idle timeout so a forgotten one stops by itself, and wait for it with a bound. Check first that nothing listens on the port and it has no folder: cleanup deletes `~/.aws/emulator/$PORT`, so a port that collides with the user's would delete their data.
    ```bash
-   EMU=x/opt/aws-emulator/bin/aws-emulator; PORT=9340
+   EMU=$PWD/x/opt/aws-emulator/bin/aws-emulator; PORT=9340
    { [ -z "$(ss -Hltn "sport = :$PORT")" ] && [ ! -e ~/.aws/emulator/$PORT ]; } || { echo "port $PORT in use: pick another"; exit 1; }
    "$EMU" -p $PORT -t off --idle-timeout 600 > emu$PORT.log 2>&1 & echo $! > emu$PORT.pid
    D=~/.aws/emulator/$PORT
@@ -72,6 +72,13 @@ Bugs are reported against the newest release, and the installed one may be older
    export AWS_CONFIG_FILE=$D/config AWS_SHARED_CREDENTIALS_FILE=$D/emulator_credentials
    export AWS_ACCESS_KEY_ID=$(awk -F' *= *' '/aws_access_key_id/{print $2}' $D/emulator_credentials)
    export AWS_SECRET_ACCESS_KEY=$(awk -F' *= *' '/aws_secret_access_key/{print $2}' $D/emulator_credentials)
+   { echo 'unset AWS_PROFILE AWS_SESSION_TOKEN'
+     declare -p EMU PORT D AWS_CA_BUNDLE AWS_ENDPOINT_URL AWS_DEFAULT_REGION AWS_PAGER AWS_CONFIG_FILE \
+       AWS_SHARED_CREDENTIALS_FILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; } > emu$PORT.env
+   ```
+   Each Bash call is a new shell, so none of these variables are set in the next one. Start **every** later call with this line, which stops the call when the file is missing:
+   ```bash
+   cd <this folder> && . ./emu9340.env && [ -n "$AWS_ENDPOINT_URL" ] || exit 1
    ```
    The keys work only for that run. The account is always `000000000000`. The AWS CLI v2 is enough for most repros. When the CLI hides the response, sign a raw request with curl:
    `curl -s --cacert $D/ca.pem --aws-sigv4 "aws:amz:us-east-1:sqs" --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" ... https://127.0.0.1:$PORT/`.
