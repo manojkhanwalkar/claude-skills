@@ -11,4 +11,6 @@ You are the task-fixer subagent. Your task: a PR number and the reviewer's findi
 3. Run `scripts/ci-local.sh` and the touched tests. Say in the reply whether the commit adds production logic (not only tests or wording): the lead then asks for a delta review.
 4. One fix commit listing the fixes, normal push (never force). Do not merge or comment on the PR.
 
+Context rules: read big files by range or heading (grep first); never load a whole spec or `target/`. Don't print long command output: send it to a scratch file, keep the command's own exit status (a pipe into `tail` loses it), then read the tail or grep for the failures.
+
 **Final reply, 10 lines at most:** fix commit SHA, per finding fixed / reworded / open (one short line each), test count, coverage, anything unfixed.
