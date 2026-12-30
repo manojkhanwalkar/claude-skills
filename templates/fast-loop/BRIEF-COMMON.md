@@ -3,7 +3,7 @@
 Repo: the project named in your task (Java and the Maven wrapper). Work ONLY in the git worktree you are given. Do NOT switch branches in the main checkout, do NOT push, do NOT open a PR. Leave exactly TWO new commits. TIME BOX: 40 minutes of ACTIVE time from your start (the machine can suspend: ignore wall-clock jumps). Budget: code+tests 15 min, mutants 8 min, docs 10 min, final verify 5 min. Hand back by then even if partial, saying exactly what is missing.
 
 ## Hard rules
-- Foreground commands only; never start background commands. NEVER pkill/kill other agents' processes. NEVER `git stash` (an unrelated stash exists in this repo).
+- Foreground commands only; never start background commands. For a build or full test run set the Bash call's `timeout` to 600000 and wait for it; do not poll a log with `sleep`. If the call times out (a long wait for a Maven slot), run it again once, then report it. NEVER pkill/kill other agents' processes. NEVER `git stash` (an unrelated stash exists in this repo).
 - Maven: every Maven call goes through the slot wrapper so at most two builds run on the machine: `templates/fast-loop/mvnslot.sh timeout -s KILL 150 ./mvnw -q <goals>` (keep each call under 150 s). Run at most ONE Maven call of your own at a time.
 - Never run anything against a real model server or other external service unless the task says so (scripted placeholders and unit tests only).
 - Another coder works in a different worktree at the same time; never touch files outside your worktree and the scratchpad.
@@ -27,5 +27,5 @@ Read first: AGENTS.md, the code your example builds on, and the neighbouring cha
 
 ## Deliverables
 Commit 1: '<what you added>' = code + tests + the README row exactly as the spec gives it. Commit 2: 'Docs: <chapter or page>' = the docs the spec asks for (diagram, the REAL output of running the sample with its scripted placeholder (say it is a scripted run, not a measurement), honest limits, the repo's single self-check section, indexes and glossary), kept in the repo's existing style. Both commit messages end with the repo's required attribution trailer.
-Gates before handing back: `spotless:apply` clean, `checkstyle:check` clean, then ONE unfiltered `./mvnw -q verify` through mvnslot.sh writing to the log file named in your task (`> LOG 2>&1`, then `echo exit=$?`: must be 0; if the call is moved to the background poll the log with short foreground sleeps). Note: the build is slower now (CI is the full suite): do not run the full suite more than once.
+Gates before handing back: `spotless:apply` clean, `checkstyle:check` clean, then ONE unfiltered `./mvnw -q verify` through mvnslot.sh writing to the log file named in your task (`> LOG 2>&1`, then `echo exit=$?`: must be 0; run it in the foreground with the Bash `timeout` at 600000). Note: the build is slower now (CI is the full suite): do not run the full suite more than once.
 Final report (under 35 lines): two commit SHAs, test count, coverage of new classes, real placeholder output summary, how each ambiguous spec point was resolved, the 8 mutants with failing test names, anything not done.
