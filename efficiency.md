@@ -46,7 +46,7 @@ Already in place before these: PRs under 250 changed lines get a self-review ins
 | 2026-12-05 | Row 19: routine main sessions on Sonnet. A small PR's self-review and security checks run in an Opus subagent when the session is on Sonnet |
 | 2026-12-25 | Third run: strongest-model share fell from 98% to 64%, Docs guide loads and web fetches fell about 3x, but polling rose 4x (510), compactions rose to 10 and a 5-reviewer fan-out hit the limit. Rows 8, 11, 12 and 14 sharpened: fallback wakeups of 20 minutes or more, heading-range reads of long chapters, a fresh orchestrator session per merged batch, reviewers 3 at a time |
 | 2026-12-26 | Row 20: orchestrator and file-defined subagents as the standard structure (`templates/agents/`) |
-| 2026-12-30 | Final review of a 99-example build (about 1.5B tokens, 72% by agents): tokens per changed line fell about a third after one agent per PR took over coordination, but those coordinators cost more than the reviews, and a brief that said "poll the log" fed about 800 polls. Rows 8 and 20 sharpened; the usage report can now measure one project (`--project`) |
+| 2026-12-30 | Final review of a long build (about 1.5B tokens, 72% by agents): tokens per changed line fell about a third after one agent per PR took over coordination, but those coordinators cost more than the reviews, and a brief that said "poll the log" fed about 800 polls. Rows 8 and 20 sharpened; the usage report can now measure one project (`--project`) |
 | 2026-12-30 | Rows 20 to 22: a task lead owns each PR, so the main session no longer relays between builder, reviewer and fixer (rule 15) |
 
 ## What stays the same

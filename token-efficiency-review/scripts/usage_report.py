@@ -15,7 +15,7 @@ file contents, command arguments or output, or any other transcript text, includ
 
 Usage: usage_report.py [--projects DIR] [--since TIME] [--days N] [--top N] [--json]
                        [--skills DIR] [--context TOKENS] [--desc-target N] [--settings FILE]
-                       [--project TEXT]
+                       [--project=TEXT]
 Standard library only.
 """
 
@@ -390,13 +390,16 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--desc-target", type=int, default=200, help="description length to flag above")
     parser.add_argument("--settings", default=str(Path.home() / ".claude" / "settings.json"),
                         help="Claude Code settings file read for skillListingBudgetFraction")
-    parser.add_argument("--project", help="only projects whose transcript folder name contains this text")
+    parser.add_argument("--project", help="only projects whose transcript folder name contains TEXT; write --project=TEXT, "
+                        "as folder names start with a dash (similar names and worktree folders also match)")
     args = parser.parse_args(argv)
     since = since_from(args)
     projects = Path(args.projects)
     if not projects.is_dir():
         print(f"No transcripts folder at {projects}", file=sys.stderr)
         return 1
+    if args.project == "":
+        parser.error("--project needs a value")          # "" would match every project
     if args.project is not None and not project_folders(projects, args.project):
         print(f"No project folder matches --project under {projects}", file=sys.stderr)
         return 1          # an empty report would pass for a project that used nothing

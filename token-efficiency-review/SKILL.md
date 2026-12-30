@@ -1,6 +1,6 @@
 ---
 name: token-efficiency-review
-description: Measure Claude Code token spend from transcripts; propose rule and skill PRs about every 10 days. Not for app model spend (llm-cost-optimizer). Args - [--since TIME] [--report-only] [--print]
+description: Measure Claude Code token use from transcripts; propose rule and skill PRs every ~10 days. Not for app model spend (llm-cost-optimizer). Args - [--since T] [--project=X] [--report-only] [--print]
 license: Apache-2.0
 ---
 
@@ -11,7 +11,7 @@ The rules in `efficiency.md` (in this repo) and any efficiency rules in the user
 ## Arguments
 
 - **`--since TIME`**: the start of the period, an ISO date or time. Default: the timestamp in `~/.claude/token-efficiency/last-run`, or 10 days ago when there is none.
-- **`--project TEXT`**: only the projects whose transcript folder name contains TEXT (the project's path with dashes), for a review of one piece of work, such as the end of a long build. The default is every project. Don't write `last-run` for such a review.
+- **`--project=TEXT`**: only the projects whose transcript folder name contains TEXT (the project's path with dashes; write the `=`, since such names start with a dash), for a review of one piece of work, such as the end of a long build. The default is every project. Such a review is saved only as `reports/<date>-project.md`: it leaves `latest.md` and `last-run` alone, and cannot be combined with `--print`.
 - **`--report-only`**: Phases 1–3 only: write the report and the proposals, change nothing.
 - **`--print`**: for unattended runs, which have no write access. Implies `--report-only`, writes no file, and prints the report between marker lines (Phase 3) for `scripts/scheduled_run.py` to save. The scheduled run uses this.
 
@@ -28,9 +28,10 @@ The rules in `efficiency.md` (in this repo) and any efficiency rules in the user
    ```bash
    python3 -I ${CLAUDE_SKILL_DIR}/scripts/usage_report.py --since <time> --top 10
    ```
+   For a `--project` review add `--project=<text>` to this command.
    Pass `<time>` as a literal value. When it comes from `last-run`, read that file with the Read tool first. Never put `$(...)`, backticks or a variable in this command: a permission rule can't check a substitution, so an unattended run is refused.
 2. Note the headline numbers: total tokens, the share spent by background agents, cache reads (re-reading a long conversation) and writes, output tokens, compactions, API errors (rate limits), polling commands (sleeps and checks calls that don't wait by themselves; one background `--watch` is the recommended pattern and isn't counted), the tools whose results took the most characters, results repeated with the same size (the **Times** column: usually the same guide or file loaded again), the skills and slash commands used, and the **Skill listing** section: how many characters the installed skills' descriptions take against Claude Code's listing budget (1% of the context window by default, or `skillListingBudgetFraction` from `~/.claude/settings.json` (`--settings` names another file), at about 4 characters per token, shared with built-in and plugin skills; over it, some skills are listed without a description and trigger worse).
-3. **Compare by work done, not by day alone.** For a build of many PRs, count the merged PRs and changed lines (`gh pr list --state merged --json additions,deletions,mergedAt`) and give tokens per PR and per changed line, split at the date the workflow changed (`--json` with a large `--top` lists every agent with its description, to total builders, reviewers and coordinators apart). Say that such before-and-after figures are not a controlled comparison.
+3. **Compare by work done, not by day alone** (skip with `--print`: the scheduled run may run only the report script). For a build of many PRs, count the merged PRs and changed lines (`gh pr list -R <owner/repo> --state merged --limit 1000 --json additions,deletions,mergedAt`) and give tokens per PR and per changed line. To split at the date the workflow changed, run the script twice with two `--since` values and subtract (there is no `--until`); `--json` with a large `--top` lists every agent with its description, to total builders, reviewers and coordinators apart. Say that such before-and-after figures are not a controlled comparison.
 4. Read the previous report, `~/.claude/token-efficiency/reports/latest.md`, if it exists, before Phase 3 overwrites it, to see the trend.
 
 **If the script is refused or fails**, stop: write no report (with `--print`, no marker lines), leave `last-run` alone, and say which command was refused. Never read the transcripts another way. A report without numbers would pass for a real one.
@@ -58,7 +59,7 @@ For each finding, say whether an existing rule covers it (and is being ignored, 
 
 ## Phase 3 – Report
 
-Write `~/.claude/token-efficiency/reports/<YYYY-MM-DD>.md`, and write the same text to `~/.claude/token-efficiency/reports/latest.md` (Write creates the folder; with `--print`, print it instead, below). It holds:
+Write `~/.claude/token-efficiency/reports/<YYYY-MM-DD>.md`, and write the same text to `~/.claude/token-efficiency/reports/latest.md` (with `--project`, only `reports/<YYYY-MM-DD>-project.md`; Write creates the folder; with `--print`, print it instead, below). It holds:
 - the period and the headline numbers, with the change since the previous report;
 - the top findings, each with its evidence (numbers only);
 - the proposals, as a table: rule or skill, the change in one line, the evidence, the expected saving (rough), and whether it relaxes any gate (it must not).
@@ -84,7 +85,7 @@ Print neither line if the script was refused or failed, or if nothing was measur
 
 ## Phase 5 – Record
 
-Write the report's **Generated** timestamp (the script's clock, with its zone, for example `2026-12-01T10:00:00-05:00`) to `~/.claude/token-efficiency/last-run`, also after `--report-only` (not with `--print`: `scheduled_run.py` records it), so the next run starts exactly where this one's data ended. Never invent a time.
+Skip this phase for a `--project` review. Write the report's **Generated** timestamp (the script's clock, with its zone, for example `2026-12-01T10:00:00-05:00`) to `~/.claude/token-efficiency/last-run`, also after `--report-only` (not with `--print`: `scheduled_run.py` records it), so the next run starts exactly where this one's data ended. Never invent a time.
 
 ## Scheduling
 

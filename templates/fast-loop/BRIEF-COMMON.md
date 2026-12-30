@@ -3,7 +3,7 @@
 Repo: the project named in your task (Java and the Maven wrapper). Work ONLY in the git worktree you are given. Do NOT switch branches in the main checkout, do NOT push, do NOT open a PR. Leave exactly TWO new commits. TIME BOX: 40 minutes of ACTIVE time from your start (the machine can suspend: ignore wall-clock jumps). Budget: code+tests 15 min, mutants 8 min, docs 10 min, final verify 5 min. Hand back by then even if partial, saying exactly what is missing.
 
 ## Hard rules
-- Foreground commands only; never start background commands. For a build or full test run set the Bash call's `timeout` to 600000 and wait for it; do not poll a log with `sleep`. NEVER pkill/kill other agents' processes. NEVER `git stash` (an unrelated stash exists in this repo).
+- Foreground commands only; never start background commands. For a build or full test run set the Bash call's `timeout` to 600000 and wait for it; do not poll a log with `sleep`. If the call times out (a long wait for a Maven slot), run it again once, then report it. NEVER pkill/kill other agents' processes. NEVER `git stash` (an unrelated stash exists in this repo).
 - Maven: every Maven call goes through the slot wrapper so at most two builds run on the machine: `templates/fast-loop/mvnslot.sh timeout -s KILL 150 ./mvnw -q <goals>` (keep each call under 150 s). Run at most ONE Maven call of your own at a time.
 - Never run anything against a real model server or other external service unless the task says so (scripted placeholders and unit tests only).
 - Another coder works in a different worktree at the same time; never touch files outside your worktree and the scratchpad.

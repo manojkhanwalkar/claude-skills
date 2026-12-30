@@ -261,6 +261,15 @@ class UsageReportTest(unittest.TestCase):
             self.assertEqual(0, u.main(["--projects", str(self.root), "--since", "2026-11-11", "--json",
                                         "--project", "me-proj"]))
         self.assertEqual(1, json.loads(out.getvalue())["sessions"])
+        out = io.StringIO()
+        with redirect_stdout(out):                       # the full folder name starts with a dash
+            self.assertEqual(0, u.main(["--projects", str(self.root), "--since", "2026-11-11", "--json",
+                                        "--project=-home-me-other"]))
+        self.assertEqual(1160, json.loads(out.getvalue())["main_tokens"])
+
+    def test_empty_project_is_refused(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            u.main(["--projects", str(self.root), "--project="])
 
     def test_project_matching_nothing_fails(self):
         err = io.StringIO()
