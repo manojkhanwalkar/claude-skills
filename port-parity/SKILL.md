@@ -106,7 +106,7 @@ After the PR merges:
 
 1. Set `Parity baseline` in both projects' memory to the full source SHA you captured from, today's date and the target PR. Add `Golden capture` if it was missing. On an older port, write the block now and remove the prose lines it replaces; keep everything else in those files.
 2. Remove the ported lines from the parity backlog. Keep the ones you didn't port, with the reason and the decision they need (`deferred` or `blocked`).
-3. Remove the source worktree (`git -C <source> worktree remove --force <source wt>`). Then run `post-merge-sync <n>` from the target's main checkout, not from the parity worktree it is about to remove. It updates the target's design doc and diagram, its merged-PR and deep-review counters, and removes the parity worktree and branch; it adds no backlog line for a target-side PR.
+3. Remove the source worktree (`git -C <source> worktree remove --force <source wt>`). Then run `post-merge-sync <n>` from the target's main checkout, not from the parity worktree it is about to remove. It updates the target's design doc and diagram, its merged-PR and deep-review counters (start `deep-review` if it returns one as due), and removes the parity worktree and branch; it adds no backlog line for a target-side PR.
 4. If the source's design doc has a note on where its port stands, update it (the new baseline and any differences still open).
 
 ## Final report

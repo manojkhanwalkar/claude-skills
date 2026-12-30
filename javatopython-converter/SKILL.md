@@ -151,7 +151,7 @@ Every change from here on goes through a PR (the PR policy): branch from up-to-d
    - Any Java test without a Python counterpart, or a ported test that asserts less than the original?
    - Any Java security or resilience control missing in the port?
    - Non-idiomatic Python (Java-isms: getters/setters, static-only classes, manual resource closing, `== None`, index loops)?
-3. **`post-merge-sync <n>`** after the merge: design doc and diagram, the merged-PR counters, branch and worktree cleanup. It owns the deep-review count (the deep-review cadence) and starts `deep-review` when one is due; that review ships as its own PR through this same gate, and merges before the next module starts.
+3. **`post-merge-sync <n>`** after the merge: design doc and diagram, the merged-PR counters, branch and worktree cleanup. It owns the deep-review count (the deep-review cadence) and returns "due" when one is; then start `deep-review`, which ships as its own PR through this same gate, and merges before the next module starts.
 
 With `--no-merge`, run `pr-review <n> --no-merge` and skip step 3.
 

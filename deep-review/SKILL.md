@@ -109,15 +109,27 @@ Guardrails:
 - Don't delete code that may be reached through reflection, DI, serialization or external callers unless you confirmed it is unused.
 - Never rewrite git history to remove a secret. Report it for rotation.
 
+## Rounds
+
+One pass misses things, and its fixes are new code that the pass never reviewed fresh. With fixes on, the review therefore runs in rounds, at most **3**.
+
+- **Round 1** is Phases 1–4 in full, except area 13. Where subagents are available, the context that reviewed this skill's own areas doesn't fix them. Keeping the table's order, for each block of own areas (1–2, then 4, then 11–12): review the block, write its finding rows to a file outside the working tree, check that everything so far is committed, and hand the file to a fresh subagent (Opus, high effort). Its brief: scope, branch, trust, focus, baseline and review rules; do Phase 4 for these rows, for area 11 this agent, not the reviewing context, runs `simplify` or does the cleanup by hand; commit on this branch, don't push or open a PR; return each row with its status and verification. Wait for it before the next area. A block with no findings needs no agent. With `--report-only` there is nothing to hand over.
+- **Rounds 2 and 3** each run in a fresh subagent (Opus, high effort) where one is available. Scope: the previous round's fix commits, plus the modules where it found a Critical or High, with their callers. Areas: security, correctness, concurrency and resilience, within `--focus`. Give the reviewer the findings so far; a settled finding is not raised again, but a fix that is wrong or incomplete is a new finding. Fix as in Phase 4.
+- **Stop** as soon as a round finds no new Critical or High. After round 3, stop regardless: fix what it found and tell the user that the rounds were still finding Critical or High problems.
+- **Then** run area 13 once, over the final code.
+- **CI comes after the last round.** Don't push or open a PR between rounds. Every round still builds and tests the changed modules and their dependents locally (Phase 4), so no round reviews broken code. Fix CI failures afterwards; a fix that changes production code gets its own review of that commit before merge.
+
+With `--report-only` there is one round.
+
 ## Phase 5 – Verify and report
 
 Subject to **Trust**, verify the final state: when a PR is opened, its CI runs the full suite and the coverage gate (`pr-review` waits for it); otherwise run the full build and tests locally once. Compare with the baseline.
 
 Report in this shape; no essay:
 
-- **Header**: scope, commit, focus, trust, and which called skills ran or why one was skipped (no DynamoDB, nothing concurrent, no web UI, no HTTP API, no Java, not in focus, builds declined).
+- **Header**: scope, commit, focus, trust, the number of rounds run and why they stopped (with each round's Critical and High count), and which called skills ran or why one was skipped (no DynamoDB, nothing concurrent, no web UI, no HTTP API, no Java, not in focus, builds declined).
 - **Baseline vs. final**: build and test status, and coverage, with output for anything that fails.
-- **Findings**: one table, rows in fix order, most severe first within an area:
+- **Findings**: one table, the round noted in the Area cell from round 2 on, rows in fix order, most severe first within an area:
 
   | # | Area | Severity | `file:line` | Problem and cost | Fix | Status | Verified by |
   |---|---|---|---|---|---|---|---|
