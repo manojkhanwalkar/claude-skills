@@ -283,6 +283,7 @@ Every merged pull request, newest merge first.
 
 | Date | PR | Change |
 |---|---|---|
+| 2026-12-30 | [#114](https://github.com/manojkhanwalkar/claude-skills/pull/114) | The `templates/agents/task-reviewer.md` reviewer runs the audits that `AUDIT-CONTRACT.md` routes to a `pr-review` diff, and returns a row for each: its result, not applicable, or why it was not run (plugin 1.13.14). Projects with a copied reviewer need to re-copy it. |
 | 2026-12-30 | [#113](https://github.com/manojkhanwalkar/claude-skills/pull/113) | `templates/fast-loop/fast-mutate.py` no longer reports false kills (plugin 1.13.13): it requires a green unmutated run first, counts a kill only for a named assertion failure (`RunTests.java` marks other failures `ERROR`), reports the rest as `UNPROVEN` and exits nonzero when any mutant is not killed. |
 | 2026-12-30 | [#112](https://github.com/manojkhanwalkar/claude-skills/pull/112) | `deep-review` runs up to 3 rounds (plugin 1.13.12): a fresh reviewer re-checks the fixes and the modules with Critical or High findings, the loop stops when a round finds no new Critical or High, and CI runs after the last round. |
 | 2026-12-27 | [#111](https://github.com/manojkhanwalkar/claude-skills/pull/111) | Token-efficiency review proposals (plugin 1.13.11): `templates/agents/wait-ci.sh` (one call per PR instead of sleeps and retries), efficiency rows 8, 12 and 14 sharpened (fresh session after about 8 merged PRs or a compaction; resume after a usage-limit stop, start nothing new until the reset) and row 22 (the price of independent review). |
