@@ -13,9 +13,10 @@ Rule 15 in `~/.claude/CLAUDE.md`: every project, and every enhancement of an exi
 
 - The lead dispatches with an id only: builder gets the task id, reviewer the PR number, fixer the PR number plus the findings table. No long briefs, no repeated lessons.
 - Agent definitions load when a session starts. If a new definition is not selectable yet, start the agent as `general-purpose` with the model the file names and a brief that says: read `.claude/agents/<name>.md` and follow it exactly, task: `<id>`.
+- The reviewer runs the routed audits and returns a row for each. The lead reads that table: a "not run" row is settled before merge. The lead also owes the two it does not run: `pr-walkthrough` before the review of a 250+ line PR, and `documenter` (by the builder or fixer) after the fixes.
 - Models: builder and fixer on `sonnet` at medium effort, reviewer on the strongest model at high effort (the gating pass). Escalate a builder after two failures.
 - Tools: the reviewer has no Edit or Write, so it reports and cannot patch. Bash can still change files, so the reviewer is told to use it read-only; this is a rule in the prompt, not a sandbox.
-- Replies are summaries of 12 lines or fewer. Detail goes in the PR, the findings comment or a scratch file.
+- Replies are summaries of 12 lines or fewer (the reviewer's findings and audit tables excepted). Detail goes in the PR, the findings comment or a scratch file.
 - Depth is 1: no definition lists the Agent tool. About 3 agents at a time, one worktree each, Maven through `templates/fast-loop/mvnslot.sh`.
 - The lead measures, never relays: changed lines, test count and CI come from `scripts/pr-facts.sh`, not from a hand-back.
 - A fix commit that adds production logic gets a delta review of that commit alone (the fixer says whether it does).
