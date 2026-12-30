@@ -96,21 +96,21 @@ With `--report-only`, go to the report.
 
 ## Phase 4 – Watch
 
-1. **A PR:** watch the new head in one background command that reports once. Judge the result from the checks' JSON, not from the watch's exit code: `gh` exits non-zero both for a failed check and for its own network errors, and says "no checks reported" for a moment after a push. Retry a watcher error a few times with backoff; it never counts as an attempt.
+1. **A PR:** watch the new head with the shared CI-wait script, in one background command that reports once:
    ```bash
-   for i in 1 2 3 4 5; do
-     gh pr checks <n> -R <r> --watch --interval 30 >/dev/null 2>&1
-     out=$(gh pr checks <n> -R <r> --json name,bucket 2>/dev/null)
-     if jq -e 'length > 0 and all(.[]; .bucket != "pending")' <<<"$out" >/dev/null 2>&1; then
-       jq -c '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name]' <<<"$out"; exit 0
-     fi
-     sleep $((i * 20 + RANDOM % 10))
-   done
-   echo "watch stopped: GitHub unreachable or no checks reported"
+   bash "${CLAUDE_SKILL_DIR}/../templates/agents/wait-ci.sh" <n> -R <r> --head "$(git rev-parse HEAD)"
    ```
-   `[]` means green; a list names the red checks; the last line is a watcher problem to report, not a red check.
+   It judges the checks' JSON, never `gh`'s watcher exit code, and retries watcher errors with backoff; they never count as an attempt. `--head` is the commit just pushed (leave it out when watching a PR you haven't checked out), so an older head's green is never taken for it. A second argument sets the time limit in seconds (default 900). Read its exit code:
+   | Exit | Meaning | Next |
+   |---|---|---|
+   | 0 | Every check passes or is skipped and the PR is `CLEAN` | Green |
+   | 1 | Red: the failed or cancelled checks are listed | Phase 2 |
+   | 2 | Still pending at the time limit: not red | Run it again; a check still pending after an hour goes in the report |
+   | 3 | Watcher problem (GitHub unreachable, no checks registered, or the PR's head isn't the `--head` commit or keeps moving): neither red nor green | If the head differs, compare it with `headRefOid`, then push or pull; otherwise report it, or run it again later |
+   | 4 | Checks are green but the merge state is not `CLEAN` | Not a red check: Phase 1 step 5 if `BLOCKED`, otherwise report the state |
+   | 64 | Bad arguments | Fix the call |
 2. **`--default-branch`:** open the fix PR first, then watch its checks. Check that each workflow that failed on the default branch actually ran on the PR. A workflow that runs only on push, on a schedule, on tags or from `workflow_run` won't: say the fix is unverified until it merges, run it by `workflow_dispatch` on the branch only if the workflow allows that and is idempotent (never a publishing, release or deploy workflow without asking), and after the merge re-check the default branch's run. Take the PR through `pr-review` (the review threshold).
-3. Green → done. Red again → back to Phase 2 with the new logs (a watcher error goes back to step 1, not Phase 2). Stop after `--max-attempts` cycles (reruns included) and report what is known.
+3. Green → done. Red again → back to Phase 2 with the new logs (exits 2 and 3 go back to step 1, not Phase 2). Stop after `--max-attempts` cycles (reruns included) and report what is known.
 
 ## Final report
 

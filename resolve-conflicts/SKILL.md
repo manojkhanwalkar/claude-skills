@@ -85,7 +85,7 @@ Then:
 1. `git add` each resolved file. Then check no conflict markers are left, staged or not: `git diff --cached --check`, and `git grep -nE '^(<<<<<<<|=======|>>>>>>>)( |$)'` (in Markdown or reStructuredText, a lone `=======` can be a heading underline; check those by eye).
 2. Build, and run the tests of every module either side changed since the merge base, plus their dependents (`mvn -pl <modules> -am`, `pytest <paths>`); CI runs the full suite. Fix semantic conflicts the build or tests reveal (a call to a renamed function, a test that relied on an old default) as part of the merge, and add a test where the combined behaviour isn't covered. A merge that touched only append-only text files needs no build.
 3. Commit the merge with a message listing each conflicted file and how it was resolved.
-4. Push (never force; see the rules): `git push origin HEAD:<headRefName>` (for a fork, the remote `gh pr checkout` set up). If it is rejected because the head moved past `START`, fetch, merge the new head commits, re-check, and push once more; if it moves again, hand back. Under `pr-review`, skip the push.
+4. Note the merge commit (`git rev-parse HEAD`, here in the scratch worktree; Phase 4 needs it). Then push (never force; see the rules): `git push origin HEAD:<headRefName>` (for a fork, the remote `gh pr checkout` set up). If it is rejected because the head moved past `START`, fetch, merge the new head commits, re-check, and push once more; if it moves again, hand back. Under `pr-review`, skip the push.
 5. Remove the scratch worktree (`git worktree remove <scratchpad>/conflicts-<n>`); leave branch cleanup to `post-merge-sync`.
 
 ## Phase 4 – Confirm
@@ -93,7 +93,7 @@ Then:
 Run alone only; under a caller, return after Phase 3.
 
 1. `gh pr view <n> -R <r> --json mergeable,mergeStateStatus` shows the conflict is gone; re-query once if `UNKNOWN`. `BEHIND` again (the base moved) needs only `gh pr update-branch`.
-2. Wait for CI with one background command that reports once (the watch loop in `fix-ci`, Phase 4 step 1); judge the result from the checks' JSON, not the watcher's exit code. Failures go to `fix-ci`.
+2. Wait for CI with one background command that reports once: `bash "${CLAUDE_SKILL_DIR}/../templates/agents/wait-ci.sh" <n> -R <r> --head <merge sha>` (the commit noted in step 4; after `gh pr update-branch`, re-read `gh pr view <n> -R <r> --json headRefOid -q .headRefOid` until it differs and pass that; exit codes in `fix-ci`, Phase 4 step 1; exits 2 and 3 are not red). Failures go to `fix-ci`.
 3. If the PR had been reviewed before, say in the report which reviewed parts the merge changed, and give `git show --remerge-diff <merge sha>` (git 2.36 or later), which shows only what the resolution added beyond a plain merge.
 
 ## Final report
