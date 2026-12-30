@@ -23,7 +23,7 @@ Rule 15 in `~/.claude/CLAUDE.md`: every project, and every enhancement of an exi
 - A fix commit that adds production logic gets a delta review of that commit alone (the fixer says whether it does).
 - Parallel PRs must not edit one shared table: one file per unit plus a generated index, or `.gitattributes` `merge=union` for append-only tables.
 - Mutation testing: where the stack has a tool (PIT for Java), run it nightly on the changed packages, report-only, as an extra CI job (rule 8); it does not replace the reviewer's mutants.
-- Wait for CI with `scripts/wait-ci.sh <pr>`, one call per PR, not a sleep plus `--watch` plus retries (E8). Exit 0 is green and `CLEAN`, 1 red, 2 still pending, 3 a watcher problem, 4 green but not `CLEAN`.
+- Wait for CI with `scripts/wait-ci.sh <pr> --head <pushed sha>`, one call per PR, not a sleep plus `--watch` plus retries (E8). Exit 0 is green and `CLEAN`, 1 red, 2 still pending, 3 a watcher problem, 4 green but not `CLEAN`.
 - After a usage-limit stop, resume the stopped agents once and start no new agent until the reset (E14).
 - Run `post-merge-sync` after each merged batch on the cheapest tier (`haiku` at low effort), not by hand in the lead. That agent records the design doc and diagram as pending; the lead then runs `post-merge-sync --docs` once for the batch.
 - Start a fresh lead session after each merged batch, after about 8 merged PRs, or after any compaction, with a `resume-here` memory (open PRs, running agents, next step); PRs, project memory and the design doc carry the state.

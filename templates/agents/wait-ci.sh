@@ -10,7 +10,8 @@
 #   0  every check passes or is skipped, and the PR is CLEAN
 #   1  red: a check failed or was cancelled
 #   2  still pending when the time ran out (not red: run it again)
-#   3  watcher problem: the checks could not be read, or none registered (neither red nor green)
+#   3  watcher problem: the checks could not be read, none registered, or the head is not --head or keeps
+#      moving (neither red nor green)
 #   4  every check passes or is skipped, but the merge state is not CLEAN
 #   64 bad arguments
 set -uo pipefail

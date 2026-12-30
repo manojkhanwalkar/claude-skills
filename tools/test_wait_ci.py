@@ -172,6 +172,14 @@ class WaitCiTest(unittest.TestCase):
         self.assertEqual(2, self.run_script([PENDING, PENDING, GREEN], args=("7", "0"))[0])
         self.assertEqual(0, self.run_script([PENDING, GREEN], args=("7", "0900"))[0])
 
+    def test_merge_state_reads_stop_at_the_time_limit(self):
+        self.assertEqual(4, self.run_script([GREEN], view=[state("UNKNOWN")], args=("7", "0"))[0])
+        self.assertEqual(2, sum(c.startswith("pr view") for c in self.calls))
+
+    def test_checks_not_registered_yet_resets_the_error_count(self):
+        replies = [NETWORK] * 3 + [NONE_YET] + [NETWORK] * 3 + [GREEN]
+        self.assertEqual(0, self.run_script(replies)[0])
+
 
 if __name__ == "__main__":
     unittest.main()

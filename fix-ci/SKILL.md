@@ -106,7 +106,7 @@ With `--report-only`, go to the report.
    | 0 | Every check passes or is skipped and the PR is `CLEAN` | Green |
    | 1 | Red: the failed or cancelled checks are listed | Phase 2 |
    | 2 | Still pending at the time limit: not red | Run it again; a check still pending after an hour goes in the report |
-   | 3 | Watcher problem (GitHub unreachable, or no checks registered): neither red nor green | Report it, or run it again later |
+   | 3 | Watcher problem (GitHub unreachable, no checks registered, or the PR's head isn't the `--head` commit or keeps moving): neither red nor green | If the head differs, compare it with `headRefOid`, then push or pull; otherwise report it, or run it again later |
    | 4 | Checks are green but the merge state is not `CLEAN` | Not a red check: Phase 1 step 5 if `BLOCKED`, otherwise report the state |
    | 64 | Bad arguments | Fix the call |
 2. **`--default-branch`:** open the fix PR first, then watch its checks. Check that each workflow that failed on the default branch actually ran on the PR. A workflow that runs only on push, on a schedule, on tags or from `workflow_run` won't: say the fix is unverified until it merges, run it by `workflow_dispatch` on the branch only if the workflow allows that and is idempotent (never a publishing, release or deploy workflow without asking), and after the merge re-check the default branch's run. Take the PR through `pr-review` (the review threshold).
