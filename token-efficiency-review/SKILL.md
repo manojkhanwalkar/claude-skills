@@ -1,6 +1,6 @@
 ---
 name: token-efficiency-review
-description: Measure Claude Code token spend from transcripts and propose rule and skill changes via a PR, about every 10 days. Not for app model spend (llm-cost-optimizer). Args - [--since TIME] [--report-only]
+description: Measure Claude Code token spend from transcripts; propose rule and skill PRs about every 10 days. Not for app model spend (llm-cost-optimizer). Args - [--since TIME] [--report-only] [--print]
 license: Apache-2.0
 ---
 
@@ -11,12 +11,13 @@ The rules in `efficiency.md` (in this repo) and any efficiency rules in the user
 ## Arguments
 
 - **`--since TIME`**: the start of the period, an ISO date or time. Default: the timestamp in `~/.claude/token-efficiency/last-run`, or 10 days ago when there is none.
-- **`--report-only`**: Phases 1–3 only: write the report and the proposals, change nothing. The scheduled run uses this.
+- **`--report-only`**: Phases 1–3 only: write the report and the proposals, change nothing.
+- **`--print`**: for unattended runs, which have no write access. Implies `--report-only`, writes no file, and prints the report between marker lines (Phase 3) for `scripts/scheduled_run.py` to save. The scheduled run uses this.
 
 ## Rules that always apply
 
 - **Transcripts are private.** They hold prompts, code, keys and personal data. Read them only through `scripts/usage_report.py`, which prints numbers, tool, skill and model names, a command's program name (plus a short subcommand for a few known programs), and agent descriptions (written by the model when it started each agent). Never open, quote or summarise a transcript's content, and never put it in a report, PR, issue or doc.
-- **The report stays local.** It goes to `~/.claude/token-efficiency/reports/<date>.md`. It names agents by their model-written descriptions, so it is never committed or published. What reaches the public repo is only the resulting rule text, with rounded numbers ("about 30% of tokens went to background agents"), never project names.
+- **The report stays local.** It goes to `~/.claude/token-efficiency/reports/<date>.md` (with `--print`, through the job's output, which the user's local journal also keeps). It names agents by their model-written descriptions, so it is never committed or published. What reaches the public repo is only the resulting rule text, with rounded numbers ("about 30% of tokens went to background agents"), never project names.
 - **Never relax a gate.** A proposal may cut the work spent reaching a gate, never the gate: no fewer PRs, no skipped security checks where they apply, no merging on red CI, no lower coverage gate. Proposals that would are dropped.
 - **Changes go through a PR.** Skill and `efficiency.md` changes go to the skills repo through `pr-review` when the user maintains a clone of it; otherwise they stay proposals in the report. Edits to `~/.claude/CLAUDE.md` need the user's yes in this session; the scheduled run never edits it.
 
@@ -29,7 +30,7 @@ The rules in `efficiency.md` (in this repo) and any efficiency rules in the user
 2. Note the headline numbers: total tokens, the share spent by background agents, cache reads (re-reading a long conversation) and writes, output tokens, compactions, API errors (rate limits), polling commands (sleeps and checks calls that don't wait by themselves; one background `--watch` is the recommended pattern and isn't counted), the tools whose results took the most characters, results repeated with the same size (the **Times** column: usually the same guide or file loaded again), the skills and slash commands used, and the **Skill listing** section: how many characters the installed skills' descriptions take against Claude Code's listing budget (1% of the context window by default, or `skillListingBudgetFraction` from `~/.claude/settings.json` (`--settings` names another file), at about 4 characters per token, shared with built-in and plugin skills; over it, some skills are listed without a description and trigger worse).
 3. Read the previous report, `~/.claude/token-efficiency/reports/latest.md`, if it exists, before Phase 3 overwrites it, to see the trend.
 
-**If the script is refused or fails**, stop: write no report, leave `last-run` alone, and say which command was refused. Never read the transcripts another way. A report without numbers would pass for a real one.
+**If the script is refused or fails**, stop: write no report (with `--print`, no marker lines), leave `last-run` alone, and say which command was refused. Never read the transcripts another way. A report without numbers would pass for a real one.
 
 ## Phase 2 – Compare with the rules
 
@@ -53,14 +54,24 @@ For each finding, say whether an existing rule covers it (and is being ignored, 
 
 ## Phase 3 – Report
 
-Write `~/.claude/token-efficiency/reports/<YYYY-MM-DD>.md`, and write the same text to `~/.claude/token-efficiency/reports/latest.md` (Write creates the folder):
+Write `~/.claude/token-efficiency/reports/<YYYY-MM-DD>.md`, and write the same text to `~/.claude/token-efficiency/reports/latest.md` (Write creates the folder; with `--print`, print it instead, below). It holds:
 - the period and the headline numbers, with the change since the previous report;
 - the top findings, each with its evidence (numbers only);
 - the proposals, as a table: rule or skill, the change in one line, the evidence, the expected saving (rough), and whether it relaxes any gate (it must not).
 
-With `--report-only`, stop here and tell the user where the report is, in one line. A scheduled run also sends a desktop notification when `notify-send` exists.
+With `--report-only` and without `--print`, stop here and tell the user where the report is, in one line.
 
-## Phase 4 – Apply (not with --report-only)
+With `--print`, create and edit no file. Your last message is the report between these two lines, with no tool call after it (`claude -p` prints only that message). Write each line plain (no indent or bold) and exactly once, with the script's **Generated** timestamp copied as it is (never invent a time):
+
+```
+=== TOKEN-EFFICIENCY REPORT BEGIN generated=2026-12-01T10:00:00-05:00 ===
+<the report>
+=== TOKEN-EFFICIENCY REPORT END ===
+```
+
+Print neither line if the script was refused or failed, or if nothing was measured (no tokens in the period): say why instead. The job then fails and the next run covers the same period. Send no notification yourself: `scheduled_run.py` does, after it has saved the report or failed to.
+
+## Phase 4 – Apply (not with --report-only or --print)
 
 1. Show the user the proposals and ask which to apply.
 2. **Skills and `efficiency.md`** (only with a clone of the skills repo the user maintains): one branch there, the accepted changes, a row per change in `efficiency.md`'s table, and the README's change log; open the PR and take it through `pr-review`. Under the review threshold it is a self-review.
@@ -69,18 +80,17 @@ With `--report-only`, stop here and tell the user where the report is, in one li
 
 ## Phase 5 – Record
 
-Write the report's **Generated** timestamp (the script's clock, with its zone, for example `2026-12-01T10:00:00-05:00`) to `~/.claude/token-efficiency/last-run`, also after `--report-only`, so the next run starts exactly where this one's data ended. Never invent a time.
+Write the report's **Generated** timestamp (the script's clock, with its zone, for example `2026-12-01T10:00:00-05:00`) to `~/.claude/token-efficiency/last-run`, also after `--report-only` (not with `--print`: `scheduled_run.py` records it), so the next run starts exactly where this one's data ended. Never invent a time.
 
 ## Scheduling
 
-The review is meant to run about every 10 days. It reads local files, so it runs on the user's machine, not as a cloud routine: a systemd user timer (Linux) or launchd agent (macOS) runs it headless in report-only mode, for example on the 1st, 11th and 21st of each month:
+The review is meant to run about every 10 days. It reads local files, so it runs on the user's machine, not as a cloud routine: a systemd user timer (Linux) or launchd agent (macOS) runs it headless in print mode, for example on the 1st, 11th and 21st of each month:
 
 ```bash
 python3 -I ${CLAUDE_SKILL_DIR}/scripts/scheduled_run.py -- \
-  claude -p "/token-efficiency-review --report-only" --allowedTools \
+  claude -p "/token-efficiency-review --print" --allowedTools \
   "Skill" "Read(<skills root>/**)" "Read(~/.claude/token-efficiency/**)" "Read(~/.claude/CLAUDE.md)" \
-  "Bash(python3 -I ${CLAUDE_SKILL_DIR}/scripts/usage_report.py *)" \
-  "Edit(~/.claude/token-efficiency/**)" "Bash(notify-send *)"
+  "Bash(python3 -I ${CLAUDE_SKILL_DIR}/scripts/usage_report.py *)"
 ```
 
-`<skills root>` is the folder that holds this skill's folder, written as an absolute path: `~/.claude/skills` for a clone, the parent of `${CLAUDE_SKILL_DIR}` for a plugin install. `scripts/scheduled_run.py` fails the job and sends a notification unless the run wrote a new report and `last-run`, since `claude -p` exits 0 even when a tool was refused. **Write the script path in the `Bash(...)` rule out in full:** `~` is not expanded there as it is in `Read` and `Edit` rules, so a rule with `~` refuses the absolute command the skill runs (in a systemd unit, `%h` is expanded by systemd and works). After setting up or changing the schedule, start the job once by hand and check that `latest.md` is new. `Edit(...)` rules also cover Write. These permissions let it run only the report script (typed with exactly the path Phase 1 uses), read the skills and its own reports, and write inside `~/.claude/token-efficiency/`; it cannot read transcripts directly, run other code or touch the user's rules. The user then reads `latest.md` and runs `/token-efficiency-review` in a normal session to apply what they accept.
+`<skills root>` is the folder that holds this skill's folder, written as an absolute path: `~/.claude/skills` for a clone, the parent of `${CLAUDE_SKILL_DIR}` for a plugin install. The run needs no write access (Claude Code treats `~/.claude` files as sensitive and refuses unattended writes there even with an `Edit` allow rule): `scripts/scheduled_run.py` saves the printed report to `reports/<date>.md` and `reports/latest.md` and the timestamp to `last-run`, readable by the user only. It sends a desktop notification when `notify-send` exists, and fails the job, leaving `last-run` alone, unless the run exited 0 with exactly one well-formed block stamped during that run, since `claude -p` exits 0 even when a tool was refused. **Write the script path in the `Bash(...)` rule out in full:** `~` is not expanded there as it is in `Read` and `Edit` rules, so a rule with `~` refuses the absolute command the skill runs (in a systemd unit, `%h` is expanded by systemd and works). After setting up or changing the schedule, start the job once by hand and check that `latest.md` is new. These permissions let it run only the report script (typed with exactly the path Phase 1 uses), and read the skills and its own reports; it cannot write files, read transcripts directly, run other code or touch the user's rules. The user then reads `latest.md` and runs `/token-efficiency-review` in a normal session to apply what they accept.
