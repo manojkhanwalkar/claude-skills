@@ -93,7 +93,7 @@ Then:
 Run alone only; under a caller, return after Phase 3.
 
 1. `gh pr view <n> -R <r> --json mergeable,mergeStateStatus` shows the conflict is gone; re-query once if `UNKNOWN`. `BEHIND` again (the base moved) needs only `gh pr update-branch`.
-2. Wait for CI with one background command that reports once (the watch loop in `fix-ci`, Phase 4 step 1); judge the result from the checks' JSON, not the watcher's exit code. Failures go to `fix-ci`.
+2. Wait for CI with one background command that reports once: `bash "${CLAUDE_SKILL_DIR}/../templates/agents/wait-ci.sh" <n> -R <r>` (exit codes in `fix-ci`, Phase 4 step 1; exits 2 and 3 are not red). Failures go to `fix-ci`.
 3. If the PR had been reviewed before, say in the report which reviewed parts the merge changed, and give `git show --remerge-diff <merge sha>` (git 2.36 or later), which shows only what the resolution added beyond a plain merge.
 
 ## Final report
