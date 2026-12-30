@@ -25,7 +25,7 @@ The skills exist to make a few habits automatic, whoever (or whatever) writes th
 
 ## Install
 
-The repository is a Claude Code plugin marketplace, `manoj-claude-skills`, with one plugin, `manoj-skills`, that holds every skill. From your shell:
+The repository is a Claude Code plugin marketplace, `manoj-claude-skills`, with one plugin, `manoj-skills`, that holds every skill, and six category plugins. From your shell:
 
 ```bash
 claude plugin marketplace add manojkhanwalkar/claude-skills
@@ -190,7 +190,7 @@ Dashed arrows are borrowed or suggested steps, not automatic calls.
 
 **One gate, one loop.** Every change, whoever opened it, passes through `pr-review`. On larger PRs it starts with `pr-walkthrough`; on every code PR it brings doc comments on the touched code up to date with `documenter`, runs `design-patterns`, `perf-review` (on hot paths), `concurrency-audit` (on concurrent code) and `api-audit` (on the API surface) for large diffs, and runs `security-review` plus whichever specialised checks the diff triggers, all in one independent pass. Red CI and conflicts are handled the way `fix-ci` and `resolve-conflicts` do it, and `test-gen` fills a coverage gap.
 
-**After the merge,** `post-merge-sync` updates docs, cleans up and counts code-changing merges. Every 10 of them it starts `deep-review`, which runs `concurrency-audit`, `perf-review`, `ui-optimizer` (when the project serves a web UI), `api-audit` (when the project serves HTTP APIs), `java-modernizer` (on Java code), `design-patterns`, `dynamodb-optimizer` (when the project uses DynamoDB) and `documenter` over the whole codebase, each in its own commit, and comes back as a PR through the same gate.
+**After the merge,** `post-merge-sync` updates docs, cleans up and counts code-changing merges. Every 10 of them it reports that a `deep-review` is due; that review runs `concurrency-audit`, `perf-review`, `ui-optimizer` (when the project serves a web UI), `api-audit` (when the project serves HTTP APIs), `java-modernizer` (on Java code), `design-patterns`, `dynamodb-optimizer` (when the project uses DynamoDB) and `documenter` over the whole codebase, each in its own commit, and comes back as a PR through the same gate.
 
 **Around the loop,** `pr-triage` feeds waiting PRs (Dependabot's especially) into `pr-review` one at a time, and `javatopython-converter` hands a finished port to `port-parity`, which keeps it in step through reviewed PRs.
 

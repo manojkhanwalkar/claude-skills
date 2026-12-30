@@ -47,7 +47,7 @@ Read `references/setup.md` now. It has the Maven and Gradle snippets.
 
 Then count violations by rule (`checkstyle:check`, the Error Prone warnings of a clean compile): those counts set the plan and appear in the report.
 
-## Phase 3 – Ship in three PRs
+## Phase 3 – Ship in two PRs
 
 A squash merge (the PR-policy convention) rewrites commits, so a formatting commit's SHA on a branch never reaches the default branch, and a squash of formatting plus fixes can't be skipped in `git blame` without hiding the fixes. So the work ships in order:
 
