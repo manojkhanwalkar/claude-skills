@@ -11,6 +11,7 @@ The rules in `efficiency.md` (in this repo) and any efficiency rules in the user
 ## Arguments
 
 - **`--since TIME`**: the start of the period, an ISO date or time. Default: the timestamp in `~/.claude/token-efficiency/last-run`, or 10 days ago when there is none.
+- **`--project TEXT`**: only the projects whose transcript folder name contains TEXT (the project's path with dashes), for a review of one piece of work, such as the end of a long build. The default is every project. Don't write `last-run` for such a review.
 - **`--report-only`**: Phases 1–3 only: write the report and the proposals, change nothing.
 - **`--print`**: for unattended runs, which have no write access. Implies `--report-only`, writes no file, and prints the report between marker lines (Phase 3) for `scripts/scheduled_run.py` to save. The scheduled run uses this.
 
@@ -29,7 +30,8 @@ The rules in `efficiency.md` (in this repo) and any efficiency rules in the user
    ```
    Pass `<time>` as a literal value. When it comes from `last-run`, read that file with the Read tool first. Never put `$(...)`, backticks or a variable in this command: a permission rule can't check a substitution, so an unattended run is refused.
 2. Note the headline numbers: total tokens, the share spent by background agents, cache reads (re-reading a long conversation) and writes, output tokens, compactions, API errors (rate limits), polling commands (sleeps and checks calls that don't wait by themselves; one background `--watch` is the recommended pattern and isn't counted), the tools whose results took the most characters, results repeated with the same size (the **Times** column: usually the same guide or file loaded again), the skills and slash commands used, and the **Skill listing** section: how many characters the installed skills' descriptions take against Claude Code's listing budget (1% of the context window by default, or `skillListingBudgetFraction` from `~/.claude/settings.json` (`--settings` names another file), at about 4 characters per token, shared with built-in and plugin skills; over it, some skills are listed without a description and trigger worse).
-3. Read the previous report, `~/.claude/token-efficiency/reports/latest.md`, if it exists, before Phase 3 overwrites it, to see the trend.
+3. **Compare by work done, not by day alone.** For a build of many PRs, count the merged PRs and changed lines (`gh pr list --state merged --json additions,deletions,mergedAt`) and give tokens per PR and per changed line, split at the date the workflow changed (`--json` with a large `--top` lists every agent with its description, to total builders, reviewers and coordinators apart). Say that such before-and-after figures are not a controlled comparison.
+4. Read the previous report, `~/.claude/token-efficiency/reports/latest.md`, if it exists, before Phase 3 overwrites it, to see the trend.
 
 **If the script is refused or fails**, stop: write no report (with `--print`, no marker lines), leave `last-run` alone, and say which command was refused. Never read the transcripts another way. A report without numbers would pass for a real one.
 
@@ -43,7 +45,8 @@ Read `efficiency.md` (`${CLAUDE_SKILL_DIR}/../efficiency.md`), the conventions i
 | Background agents take a large share; the top agents are reviews of small or version-only PRs | The review threshold's small-PR self-review and E4's Dependabot path not being used; E9's smaller model for mechanical agents |
 | A top agent ran on the strongest model for mechanical work; the strongest model's share of agent tokens (Agent tokens by model) is above about 50% | E9 tiers: which agents ran on Opus outside the gating passes? |
 | Escalated agents rising | E18: a tier is set too low for that kind of work; move it up one tier |
-| Many polling commands | E8 (one background wait) |
+| Many polling commands | E8 (one background wait). Check what the briefs and templates tell agents to do with a long build: "poll the log" wording produces polls |
+| Coordinator (task lead) agents near or above the reviewers' total | E20: the lead builds and reviews nothing and runs on the middle tier |
 | Bash results dominate; the largest results are builds or test runs | E1 (targeted tests), and trimming output (E11) |
 | Read, docs or web results dominate | E11 (read by range, outline or delta) |
 | A large result repeated many times (Times column) | E11 (load a long reference once per session) |

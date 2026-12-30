@@ -15,6 +15,7 @@ file contents, command arguments or output, or any other transcript text, includ
 
 Usage: usage_report.py [--projects DIR] [--since TIME] [--days N] [--top N] [--json]
                        [--skills DIR] [--context TOKENS] [--desc-target N] [--settings FILE]
+                       [--project TEXT]
 Standard library only.
 """
 
@@ -210,10 +211,16 @@ def _read_lines(lines, since: datetime, stats: Stats, agent: dict | None, path: 
                 stats.big.append((size, name, head))
 
 
-def collect(projects: Path, since: datetime) -> Stats:
-    """Read every session and its subagent transcripts under the projects folder; agents with no tokens are left out."""
+def project_folders(projects: Path, match: str | None) -> list[Path]:
+    """The project folders, or those whose name contains `match` (a project's path, dashes for slashes)."""
+    return sorted(p for p in projects.iterdir() if p.is_dir() and (match is None or match in p.name))
+
+
+def collect(projects: Path, since: datetime, match: str | None = None) -> Stats:
+    """Read every session and its subagent transcripts under the projects folder (only the projects
+    whose folder name contains `match`, when given); agents with no tokens are left out."""
     stats = Stats()
-    for project in sorted(p for p in projects.iterdir() if p.is_dir()):
+    for project in project_folders(projects, match):
         for session in sorted(project.glob("*.jsonl")):
             read_transcript(session, since, stats, None)
             for sub in sorted((project / session.stem / "subagents").glob("agent-*.jsonl")):
@@ -383,15 +390,19 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--desc-target", type=int, default=200, help="description length to flag above")
     parser.add_argument("--settings", default=str(Path.home() / ".claude" / "settings.json"),
                         help="Claude Code settings file read for skillListingBudgetFraction")
+    parser.add_argument("--project", help="only projects whose transcript folder name contains this text")
     args = parser.parse_args(argv)
     since = since_from(args)
     projects = Path(args.projects)
     if not projects.is_dir():
         print(f"No transcripts folder at {projects}", file=sys.stderr)
         return 1
+    if args.project is not None and not project_folders(projects, args.project):
+        print(f"No project folder matches --project under {projects}", file=sys.stderr)
+        return 1          # an empty report would pass for a project that used nothing
     listing = skill_listing(Path(args.skills), args.context, args.desc_target, args.top,
                             listing_share(Path(args.settings)))
-    r = report(collect(projects, since), since, args.top, listing)
+    r = report(collect(projects, since, args.project), since, args.top, listing)
     print(json.dumps(r, indent=2) if args.json else markdown(r), end="\n" if args.json else "")
     return 0
 
