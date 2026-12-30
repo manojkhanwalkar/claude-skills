@@ -59,9 +59,9 @@ Write `~/.claude/token-efficiency/reports/<YYYY-MM-DD>.md`, and write the same t
 - the top findings, each with its evidence (numbers only);
 - the proposals, as a table: rule or skill, the change in one line, the evidence, the expected saving (rough), and whether it relaxes any gate (it must not).
 
-With `--report-only`, stop here and tell the user where the report is, in one line.
+With `--report-only` and without `--print`, stop here and tell the user where the report is, in one line.
 
-With `--print`, create and edit no file. Make your final reply the report between these two lines, each on a line of its own and each exactly once, with the script's **Generated** timestamp copied as it is (never invent a time):
+With `--print`, create and edit no file. Your last message is the report between these two lines, with no tool call after it (`claude -p` prints only that message). Write each line plain (no indent or bold) and exactly once, with the script's **Generated** timestamp copied as it is (never invent a time):
 
 ```
 === TOKEN-EFFICIENCY REPORT BEGIN generated=2026-12-01T10:00:00-05:00 ===
@@ -69,7 +69,7 @@ With `--print`, create and edit no file. Make your final reply the report betwee
 === TOKEN-EFFICIENCY REPORT END ===
 ```
 
-Print neither line if the script was refused or failed, or if nothing was measured (no tokens in the period): say why instead. The job then fails and the next run covers the same period. A scheduled run also sends a desktop notification when `notify-send` exists.
+Print neither line if the script was refused or failed, or if nothing was measured (no tokens in the period): say why instead. The job then fails and the next run covers the same period. Send no notification yourself: `scheduled_run.py` does, after it has saved the report or failed to.
 
 ## Phase 4 – Apply (not with --report-only or --print)
 
@@ -90,7 +90,7 @@ The review is meant to run about every 10 days. It reads local files, so it runs
 python3 -I ${CLAUDE_SKILL_DIR}/scripts/scheduled_run.py -- \
   claude -p "/token-efficiency-review --print" --allowedTools \
   "Skill" "Read(<skills root>/**)" "Read(~/.claude/token-efficiency/**)" "Read(~/.claude/CLAUDE.md)" \
-  "Bash(python3 -I ${CLAUDE_SKILL_DIR}/scripts/usage_report.py *)" "Bash(notify-send *)"
+  "Bash(python3 -I ${CLAUDE_SKILL_DIR}/scripts/usage_report.py *)"
 ```
 
-`<skills root>` is the folder that holds this skill's folder, written as an absolute path: `~/.claude/skills` for a clone, the parent of `${CLAUDE_SKILL_DIR}` for a plugin install. The run needs no write access (Claude Code treats `~/.claude` files as sensitive and refuses unattended writes there even with an `Edit` allow rule): `scripts/scheduled_run.py` saves the printed report to `reports/<date>.md` and `reports/latest.md` and the timestamp to `last-run`, readable by the user only. It fails the job and sends a notification, touching no file, unless the run exited 0 with exactly one well-formed block stamped during that run, since `claude -p` exits 0 even when a tool was refused. **Write the script path in the `Bash(...)` rule out in full:** `~` is not expanded there as it is in `Read` and `Edit` rules, so a rule with `~` refuses the absolute command the skill runs (in a systemd unit, `%h` is expanded by systemd and works). After setting up or changing the schedule, start the job once by hand and check that `latest.md` is new. These permissions let it run only the report script (typed with exactly the path Phase 1 uses), read the skills and its own reports, and send a notification; it cannot write files, read transcripts directly, run other code or touch the user's rules. The user then reads `latest.md` and runs `/token-efficiency-review` in a normal session to apply what they accept.
+`<skills root>` is the folder that holds this skill's folder, written as an absolute path: `~/.claude/skills` for a clone, the parent of `${CLAUDE_SKILL_DIR}` for a plugin install. The run needs no write access (Claude Code treats `~/.claude` files as sensitive and refuses unattended writes there even with an `Edit` allow rule): `scripts/scheduled_run.py` saves the printed report to `reports/<date>.md` and `reports/latest.md` and the timestamp to `last-run`, readable by the user only. It sends a desktop notification when `notify-send` exists, and fails the job, leaving `last-run` alone, unless the run exited 0 with exactly one well-formed block stamped during that run, since `claude -p` exits 0 even when a tool was refused. **Write the script path in the `Bash(...)` rule out in full:** `~` is not expanded there as it is in `Read` and `Edit` rules, so a rule with `~` refuses the absolute command the skill runs (in a systemd unit, `%h` is expanded by systemd and works). After setting up or changing the schedule, start the job once by hand and check that `latest.md` is new. These permissions let it run only the report script (typed with exactly the path Phase 1 uses), and read the skills and its own reports; it cannot write files, read transcripts directly, run other code or touch the user's rules. The user then reads `latest.md` and runs `/token-efficiency-review` in a normal session to apply what they accept.

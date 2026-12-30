@@ -6,8 +6,9 @@ The review runs unattended with no write access, so it prints its report between
 below (the skill's `--print`). On exit 0 with exactly one well-formed block, this writes
 `reports/<date>.md`, `reports/latest.md` and `last-run` under the state folder. `claude -p` exits 0
 even when a tool was refused, so anything else is a failure: a desktop notification (when
-`notify-send` exists), a line on stderr, a nonzero exit, and no file written. The paths are fixed
-here; nothing in the output can choose them. It grants no permissions of its own.
+`notify-send` exists), a line on stderr, a nonzero exit, and `last-run` left alone. Success is
+notified too, after the files are saved. The paths are fixed here; nothing in the output chooses
+them. It grants no permissions of its own.
 """
 import argparse
 import datetime
@@ -26,10 +27,11 @@ BEGIN = re.compile(MARKER + r"BEGIN generated="
 END = MARKER + "END ==="
 MAX_OUTPUT_BYTES = 200_000  # reports are a few thousand characters
 CLOCK_SLACK = datetime.timedelta(minutes=1)
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # terminal escapes; tab and newline stay
 
 
 def parse(output, started, now):
-    """(timestamp, report) from the one marked block, else ValueError saying what is wrong."""
+    """(time, timestamp text, report) from the one marked block, else ValueError saying what is wrong."""
     lines = [line.rstrip() for line in output.split("\n")]
     marks = [i for i, line in enumerate(lines) if line.startswith(MARKER)]
     if not marks:
@@ -37,7 +39,7 @@ def parse(output, started, now):
     begin = BEGIN.fullmatch(lines[marks[0]])
     if len(marks) != 2 or not begin or lines[marks[1]] != END:
         raise ValueError("the report markers are malformed or repeated")
-    report = "\n".join(lines[marks[0] + 1:marks[1]]).strip()
+    report = CONTROL.sub("", "\n".join(lines[marks[0] + 1:marks[1]])).strip()
     if not report:
         raise ValueError("the printed report is empty")
     stamp = begin.group(1)
@@ -45,14 +47,15 @@ def parse(output, started, now):
     # The usage script's clock is read during this run; any other time was not measured.
     if not started - CLOCK_SLACK <= generated <= now + CLOCK_SLACK:
         raise ValueError(f"the report's timestamp {stamp} is not from this run")
-    return stamp, report + "\n"
+    return generated, stamp, report + "\n"
 
 
-def save(state, stamp, report):
+def save(state, generated, stamp, report):
     """Write the report and `last-run`, each atomically and readable by the user only."""
     reports = state / "reports"
     reports.mkdir(mode=0o700, parents=True, exist_ok=True)
-    targets = [(reports / f"{stamp[:10]}.md", report),
+    day = generated.astimezone().date()  # this machine's date, not the offset the output chose
+    targets = [(reports / f"{day}.md", report),
                (reports / "latest.md", report),
                (state / "last-run", stamp + "\n")]  # last: it moves only once the report is saved
     staged = []
@@ -71,6 +74,16 @@ def save(state, stamp, report):
             pathlib.Path(temp).unlink(missing_ok=True)
 
 
+def echo(text):
+    """Copy the output to the journal; failing to must not lose the report."""
+    encoding = sys.stdout.encoding or "utf-8"
+    try:
+        sys.stdout.write(text.encode(encoding, "replace").decode(encoding))
+        sys.stdout.flush()
+    except OSError as error:
+        print(f"could not echo the output: {error}", file=sys.stderr)
+
+
 def run(command):
     """Run the command and echo its stdout. Returns (exit code, stdout or None, failure)."""
     with tempfile.TemporaryFile() as captured:
@@ -83,9 +96,9 @@ def run(command):
         captured.seek(0)
         text = io.TextIOWrapper(captured, encoding="utf-8", errors="replace")
         output = text.read(MAX_OUTPUT_BYTES)
-        sys.stdout.write(output)
-        shutil.copyfileobj(text, sys.stdout)
-        sys.stdout.flush()
+        echo(output)
+        for chunk in iter(lambda: text.read(65536), ""):
+            echo(chunk)
     if not reason and code:
         reason = f"exit {code}"
     if not reason and size > MAX_OUTPUT_BYTES:
@@ -93,12 +106,11 @@ def run(command):
     return code, output, reason
 
 
-def notify(message):
+def notify(message, title="Token-efficiency review failed"):
     if not shutil.which("notify-send"):
         return
     try:
-        subprocess.run(["notify-send", "Token-efficiency review failed", message],
-                       check=False, timeout=30)
+        subprocess.run(["notify-send", title, message], check=False, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as error:
         print(f"notification failed: {error}", file=sys.stderr)
 
@@ -110,13 +122,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     state = pathlib.Path(args.state).expanduser()
     started = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
-    code, output, reason = run(args.command)
-    if not reason:
-        try:
+    code = 1
+    try:
+        code, output, reason = run(args.command)
+        if not reason:
             save(state, *parse(output, started, datetime.datetime.now(datetime.timezone.utc)))
+            notify(f"Report saved to {state / 'reports' / 'latest.md'}",
+                   "Token-efficiency review")
             return 0
-        except (ValueError, OSError) as error:
-            reason = f"nothing saved: {error}"
+    except (ValueError, OSError) as error:
+        reason = f"nothing saved: {error}"
     message = f"{reason}. See: journalctl --user -u token-efficiency-review"
     print(message, file=sys.stderr)
     notify(message)

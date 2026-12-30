@@ -1,6 +1,7 @@
 import contextlib
 import datetime
 import io
+import os
 import pathlib
 import sys
 import tempfile
@@ -61,7 +62,8 @@ class ScheduledRunTest(unittest.TestCase):
         for name in self.files():
             self.assertEqual(0o600, (self.state / name).stat().st_mode & 0o777, name)
         self.assertEqual(text, self.out.getvalue())
-        self.notified.assert_not_called()
+        self.notified.assert_called_once_with(
+            f"Report saved to {self.state / 'reports' / 'latest.md'}", "Token-efficiency review")
 
     def test_output_without_a_report_fails_and_touches_nothing(self):
         self.rejects("I was refused\n", "no report was printed")
@@ -101,6 +103,64 @@ class ScheduledRunTest(unittest.TestCase):
             self.assertEqual(1, self.prints(block()))
         self.assertIn("disk full", self.notified.call_args.args[0])
         self.assertEqual(before, self.files())
+
+    def test_the_clock_slack_is_about_a_minute_each_way(self):
+        now = datetime.datetime.now().astimezone()
+        for minutes in (-3, 3):
+            stamp = (now + datetime.timedelta(minutes=minutes)).isoformat(timespec="seconds")
+            self.rejects(block(stamp), "not from this run")
+
+    def test_a_marker_with_trailing_text_is_rejected_but_trailing_spaces_are_not(self):
+        self.rejects(block().replace(" ===\n", " === x\n", 1), "malformed")
+        self.assertEqual(0, self.prints(block().replace("===\n", "===  \r\n")))
+
+    def test_the_file_date_is_local_and_control_characters_are_dropped(self):
+        now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+        far = datetime.timezone(-datetime.timedelta(hours=23, minutes=59))
+        self.assertEqual(0, self.prints(block(now.astimezone(far).isoformat(),
+                                              "a\tb\x1b]0;x\x07")))
+        day = now.astimezone().date()
+        self.assertEqual("a\tb]0;x\n", self.files()[f"reports/{day}.md"])
+
+    def test_last_run_is_not_moved_when_a_replace_fails_part_way(self):
+        self.seed()
+        real = os.replace
+
+        def replace(source, target):
+            if target.name == "latest.md":
+                raise OSError("no")
+            real(source, target)
+
+        with mock.patch.object(scheduled_run.os, "replace", replace):
+            self.assertEqual(1, self.prints(block()))
+        self.assertEqual("old", self.files()["last-run"])
+        self.assertFalse([name for name in self.files() if ".tmp-" in name])
+
+    def test_a_failing_echo_still_saves_the_report(self):
+        class Full(io.StringIO):
+            def write(self, _):
+                raise OSError("full")
+
+        err = io.StringIO()
+        with contextlib.redirect_stdout(Full()), contextlib.redirect_stderr(err):
+            code = scheduled_run.main(["--state", str(self.state), "--", sys.executable, "-c",
+                                       "import sys; print(sys.argv[1])", block()])
+        self.assertEqual(0, code)
+        self.assertIn("could not echo", err.getvalue())
+        self.assertIn("last-run", self.files())
+
+    def test_a_capture_file_that_cannot_be_made_notifies(self):
+        with mock.patch.object(scheduled_run.tempfile, "TemporaryFile", side_effect=OSError("ro")):
+            self.assertEqual(1, self.run_with("unused"))
+        self.assertIn("nothing saved: ro", self.notified.call_args.args[0])
+
+    def test_a_timeout_fails_and_a_signal_is_a_failure_exit(self):
+        expired = scheduled_run.subprocess.TimeoutExpired("claude", 1700)
+        with mock.patch.object(scheduled_run.subprocess, "run", side_effect=expired):
+            self.assertEqual(1, self.run_with("unused"))
+        self.assertIn("did not finish", self.notified.call_args.args[0])
+        self.assertEqual(1, self.run_with(sys.executable, "-c",
+                                          "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"))
 
     def test_a_command_that_cannot_start_fails(self):
         self.assertEqual(1, self.run_with(str(self.state / "missing")))
