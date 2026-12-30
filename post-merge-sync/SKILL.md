@@ -1,6 +1,6 @@
 ---
 name: post-merge-sync
-description: After a merge - update design doc and diagram, AGENTS.md layout, merge counters (start deep-review when due), clean branches. Not for merging (pr-review). Args - [PR] [--dry-run] [--no-docs]
+description: After a merge - update design doc and diagram, AGENTS.md layout, merge counters (report a due deep review), clean branches. Not for merging (pr-review). Args - [PR] [--dry-run] [--no-docs]
 license: Apache-2.0
 ---
 
@@ -84,11 +84,16 @@ For each PR, oldest first:
 
 1. If the PR is itself a deep review (memory records it as one, its branch is `deep-review/<date>`, or its title starts `Deep review:`, as `deep-review` names a cadence run), record it as the last deep review (PR, SHA, merge time), set "merged since the last deep review" to 0, and add 1 to the total. Don't count it toward the next review.
 2. Otherwise add 1 to the total, and to "merged since the last deep review" if the PR changes code (not a Dependabot, docs-only or CI-only PR).
-3. If the memory had no counters, create them: the total is the count of merged PRs into the default branch; "since the last deep review" counts the code-changing merges (as in Phase 2) with `mergedAt` later than the last deep review's merge time (all of them if none is recorded), classified from each PR's author and file list (`gh pr list` with `--json number,mergedAt,author,files`). Count from the sorted `gh pr list` output above, not with a date-only search. These counts are as of the last PR being processed, so on the run that creates them skip steps 1–2.
+3. If the memory had no counters, create them (the total is the count of merged PRs into the default branch, as of the last PR being processed, so on this run skip steps 1–2). "Since the last deep review" always comes from step 4, not from memory.
 
 After the last PR:
 
-4. **Deep review (the deep-review cadence).** If "merged since the last deep review" reaches the cadence (default 10), a deep review is due. Unless the memory records that the user deferred it, or this is a `--dry-run`, tell the user in one line and start `deep-review` once, after the whole batch, as its own task: it works on a `deep-review/<date>` branch and ships a PR titled `Deep review: <date>` through `pr-review`. Callers (`pr-triage`, `port-parity`, `javatopython-converter`) rely on this step, so it applies under them too; with several PRs synced one call at a time, the call that reaches the threshold starts it.
+4. **Deep review (the deep-review cadence).** Memory may be missing or behind, so GitHub decides. After the batch, run from the repository (add `--since <mergedAt>` for a last deep review that memory records and no branch or title shows, `--deferred` if the user deferred it, and `--cadence`/`--ceiling` if the user's rules differ from 10 and 30):
+   ```bash
+   python3 -I "${CLAUDE_SKILL_DIR}/scripts/deep_review_due.py" --base <default>
+   ```
+   Write its `count` to memory as "merged since the last deep review". A deferral ends at the ceiling: `due` then stands whatever memory says. If the command fails, report "deep review: unknown" and why, never "not due".
+   **On `due`, don't start `deep-review` here:** return it to the caller as the report's first line, `Deep review: due (<count> code PRs since #<last>)`. The caller (the main session, the lead, or the skill that called this one) starts it once as its own task, on the model for whole-codebase reviews: a `deep-review/<date>` branch and a PR titled `Deep review: <date>` through `pr-review`. Run directly by the user in the main session, you are the caller: give the report, then start it. Never start it with `--dry-run`.
 5. **Linked repos.** If this project is the source of a parity link (`Role: source` in its `## Parity link`, port-parity §Parity memory) and a PR changed the contract the port mirrors, add a line to that block's `Parity backlog` in this project's memory, in port-parity's format: `source PR #<n> (<short merge SHA>): <what changed>; affects <golden files or tests>; open` (`deferred` when parity work is deferred). For an older port without the block, add it to the memory's existing list of pending port items. A PR merged on the target side adds no backlog line. Then tell the user it needs porting through `port-parity` (or, where that skill isn't installed, a reviewed PR in the linked repo). If the memory records that the user deferred parity work, add the backlog line but don't propose acting now.
 6. **Last sync.** Record the last processed PR's number, merge SHA and `mergedAt`.
 7. Update memory files in place and never create a duplicate. Keep `MEMORY.md` as an index of one-line pointers.
@@ -116,7 +121,7 @@ Keep it short:
 - the PRs synced (number, title, merge SHA), or why one was skipped;
 - what changed in the design doc and diagram (sections and pages), or why nothing did; anything pending after a refused write, with the prepared files' paths;
 - the layout check: paths missing or added, the docs PR it opened, or "layout current" or "no layout section";
-- the counters before and after, and whether a deep review started or is due;
+- the counters before and after, and whether a deep review is due, deferred, not due or unknown;
 - linked-repo items added to the backlog;
 - branches and worktrees removed or kept (with the reason), and where any archive was saved;
 - anything that needs the user's decision.
