@@ -1,6 +1,6 @@
 ---
 name: post-merge-sync
-description: After a merge - update design doc and diagram, AGENTS.md layout, merge counters (start deep-review when due), clean branches. Not for merging (pr-review). Args - [PR] [--dry-run] [--no-docs]
+description: After a merge - update design doc and diagram, AGENTS.md layout, merge counters (flag a due deep review), clean branches. Not for merging (pr-review). Args - [PR] [--dry-run] [--no-docs] [--docs]
 license: Apache-2.0
 ---
 
@@ -15,7 +15,12 @@ It only records and tidies what was merged. It never changes product code, never
 - A PR number → that PR, plus any earlier merges since the last sync that are still unsynced (say so), so the last-sync marker never skips one.
 - None → every PR merged into the default branch since the last sync recorded in memory, oldest first (Phase 1 step 3).
 - `--dry-run` → do Phases 1–2 and print the plan. Change nothing.
-- `--no-docs` → skip Phase 3 (design doc, diagram and the layout check).
+- `--no-docs` → skip Phase 3 (design doc, diagram and the layout check); what the merges owe the doc and diagram is still recorded as pending.
+- `--docs` → the main session's half after delegated syncs: Phase 1 steps 1–2, then Phase 3 steps 1–3 for everything pending. No counters, layout or cleanup. A PR number is ignored.
+
+## Who writes what
+
+A **delegated agent** (a subagent running this skill, for example on the cheapest tier after a batch) does the counters, linked repos, cleanup and layout, and **never reads or writes the design doc or diagram**: it records them as pending. The **lead** (the main session) writes them, once per batch: it runs the whole skill itself, or `--docs` after an agent's sync.
 - `--no-cleanup` → skip Phase 5 (branches and worktrees).
 
 ## Phase 1 – Load the merges
@@ -63,14 +68,16 @@ Skip with `--no-docs`.
 
 Work on the batch, not PR by PR: read the doc and the diagram once, make every PR's changes, and write each once (one docs `batch` call, one diagram publish), so several merges cost one round.
 
-1. **Design doc.** In the main session, never in a background agent: load the `anthropic-skills:docs` skill (or only the docs connector's guide topics you need) once per session, before the first docs call, and don't reload it, and read the doc (only the changes since your last read, if you read it this session).
-   - If a PR's only follow-up is its change-log row, add the row and nothing else.
-   - Otherwise change only the sections Phase 2 named. State what is true now, not the history of how it changed, and keep the doc's headings, tables and voice.
+**Delegated agent:** skip steps 1–3 and 5. In the project memory, add to the design-doc pending list one line per PR whose Phase 2 follow-up touches the doc or diagram (PR, merge SHA, sections, diagram pages), and put `Docs pending: #<n> …, main session runs /post-merge-sync --docs` at the top of the report. Then do step 4.
+
+1. **Design doc.** Load the `anthropic-skills:docs` skill (or only the docs connector's guide topics you need) once per session, before the first docs call, and don't reload it, and read the whole doc.
+   - **Reconcile, don't only append.** Compare the whole doc with the code at `origin/<default>`, not just the sections this batch names: every command, flag, path, component, limit and count the code can settle. Fix what is stale, including drift from merges no sync recorded; report what you can't settle.
+   - Add the rows and sections this batch and the pending list call for. State what is true now, not the history of how it changed, and keep the doc's headings, tables and voice.
    - **Never edit a Spec section or tab** (requirements, rules, decisions): a merge that seems to diverge from it is reported as possible drift, with `spec-author --check` recommended. Only the user, through `spec-author`, changes the spec.
    - The change-log or PR-plan row: number, title, merge SHA, date, one line on what changed.
    - Decisions and open items from a trusted findings comment (Phase 1 step 5) go under the doc's open-decisions section.
-2. **Diagram.** If a flow or the architecture changed, read the Design canvas with the Artifact tool and follow its type's instructions to edit the affected pages: the system page for architecture, one flow page per changed flow. Keep box names in step with the code's names.
-3. If the doc or the diagram doesn't exist, don't create it here. Report it as missing; creating it is a project-level step (the design-doc convention).
+2. **Diagram.** Read every page of the Design canvas with the Artifact tool, compare it with the code the same way, and follow its type's instructions to edit the stale pages: the system page for architecture, one flow page per changed flow. Keep box names in step with the code's names.
+3. If the doc or the diagram doesn't exist and the user's rules require it, look once more with the Artifact tool's `list` action, then create it from the code and record its link in memory. Otherwise report it as missing. Clear a PR from the pending list only when both its doc and diagram work are written.
 4. **The agent guide's layout** (only when Phase 2 found a layout change: a file or directory added, removed or renamed at a level the section documents, or a path it names; edits inside a documented directory don't count). Claude Code searches the tree on demand rather than indexing it, so the layout map in the agent guide is what lets a new session find code without a search; it has to match the tree.
    - **Find the section:** in `AGENTS.md`, or in `CLAUDE.md` when that file holds the layout itself; a heading such as Layout, Structure, Project layout or Repository map, with a tree, a table or a list of paths under it. No such section → skip, and report it; never add one unasked.
    - **Check it against the default branch after the batch** (`git ls-tree -r --name-only origin/<default>` for files, `git ls-tree -r -d --name-only origin/<default>` for directories): every path the section names must exist (a tree's indentation nests its entries under their parent); every directory the batch's PRs added at a depth the section documents must be listed; a package or directory the batch renamed or merged must not keep its old name or a description that no longer fits.
@@ -84,11 +91,16 @@ For each PR, oldest first:
 
 1. If the PR is itself a deep review (memory records it as one, its branch is `deep-review/<date>`, or its title starts `Deep review:`, as `deep-review` names a cadence run), record it as the last deep review (PR, SHA, merge time), set "merged since the last deep review" to 0, and add 1 to the total. Don't count it toward the next review.
 2. Otherwise add 1 to the total, and to "merged since the last deep review" if the PR changes code (not a Dependabot, docs-only or CI-only PR).
-3. If the memory had no counters, create them: the total is the count of merged PRs into the default branch; "since the last deep review" counts the code-changing merges (as in Phase 2) with `mergedAt` later than the last deep review's merge time (all of them if none is recorded), classified from each PR's author and file list (`gh pr list` with `--json number,mergedAt,author,files`). Count from the sorted `gh pr list` output above, not with a date-only search. These counts are as of the last PR being processed, so on the run that creates them skip steps 1–2.
+3. If the memory had no counters, create them (the total is the count of merged PRs into the default branch, as of the last PR being processed, so on this run skip steps 1–2). "Since the last deep review" always comes from step 4, not from memory.
 
 After the last PR:
 
-4. **Deep review (the deep-review cadence).** If "merged since the last deep review" reaches the cadence (default 10), a deep review is due. Unless the memory records that the user deferred it, or this is a `--dry-run`, tell the user in one line and start `deep-review` once, after the whole batch, as its own task: it works on a `deep-review/<date>` branch and ships a PR titled `Deep review: <date>` through `pr-review`. Callers (`pr-triage`, `port-parity`, `javatopython-converter`) rely on this step, so it applies under them too; with several PRs synced one call at a time, the call that reaches the threshold starts it.
+4. **Deep review (the deep-review cadence).** Memory may be missing or behind, so GitHub decides. After the batch, run from the repository (add `--since <mergedAt>` for a last deep review that memory records and no branch or title shows, `--deferred` if the user deferred it, and `--cadence`/`--ceiling` if the user's rules differ from 10 and 30):
+   ```bash
+   python3 -I "${CLAUDE_SKILL_DIR}/scripts/deep_review_due.py" --base <default>
+   ```
+   Write its `count` to memory as "merged since the last deep review". A deferral ends at the ceiling: `due` then stands whatever memory says. If the command fails, report "deep review: unknown" and why, never "not due".
+   **On `due`, don't start `deep-review` here:** return it to the caller as the report's first line, `Deep review: due (<count> code PRs since #<last>)`. The caller (the main session, or the skill that called this one; a task lead only passes the line to the main session) starts it once as its own task, on the model for whole-codebase reviews: a `deep-review/<date>` branch and a PR titled `Deep review: <date>` through `pr-review`. Run directly by the user in the main session, you are the caller: give the report, then start it. Never start it with `--dry-run`.
 5. **Linked repos.** If this project is the source of a parity link (`Role: source` in its `## Parity link`, port-parity §Parity memory) and a PR changed the contract the port mirrors, add a line to that block's `Parity backlog` in this project's memory, in port-parity's format: `source PR #<n> (<short merge SHA>): <what changed>; affects <golden files or tests>; open` (`deferred` when parity work is deferred). For an older port without the block, add it to the memory's existing list of pending port items. A PR merged on the target side adds no backlog line. Then tell the user it needs porting through `port-parity` (or, where that skill isn't installed, a reviewed PR in the linked repo). If the memory records that the user deferred parity work, add the backlog line but don't propose acting now.
 6. **Last sync.** Record the last processed PR's number, merge SHA and `mergedAt`.
 7. Update memory files in place and never create a duplicate. Keep `MEMORY.md` as an index of one-line pointers.
@@ -114,9 +126,9 @@ Skip with `--no-cleanup`. For each merged PR's head branch `<b>`:
 
 Keep it short:
 - the PRs synced (number, title, merge SHA), or why one was skipped;
-- what changed in the design doc and diagram (sections and pages), or why nothing did; anything pending after a refused write, with the prepared files' paths;
+- what changed in the design doc and diagram (sections and pages), why nothing did, or what is pending for the main session; anything pending after a refused write, with the prepared files' paths;
 - the layout check: paths missing or added, the docs PR it opened, or "layout current" or "no layout section";
-- the counters before and after, and whether a deep review started or is due;
+- the counters before and after, and whether a deep review is due, deferred, not due or unknown;
 - linked-repo items added to the backlog;
 - branches and worktrees removed or kept (with the reason), and where any archive was saved;
 - anything that needs the user's decision.

@@ -1,6 +1,6 @@
 # Lessons every agent applies
 
-Copy to `docs/agent-lessons.md` and add a line each time an independent review finds a new class of defect in this project. Agents read it once, so the lead never repeats it in a brief. Starter items (from the lock-free handbook's reviews, general enough for any code):
+Copy to `docs/agent-lessons.md` and add a line each time an independent review finds a new class of defect in this project. Agents read it once, so no brief repeats it in a brief. Starter items (from the lock-free handbook's reviews, general enough for any code):
 
 1. **Every wait has a timeout.** A regression must fail with a named assertion, never hang. Helper threads are daemons and gates are released in `finally`.
 2. **Errors cross threads.** Catch `Throwable` on helper threads and rethrow; a body still alive after `join` is a failure.
@@ -26,3 +26,8 @@ From a dozen independent reviews in LearningAboutAgents. Put the list in the bui
 8. **Work that continues after a deadline.** Check interruption and the deadline before every call; shut executors down on every path.
 9. **Division and bounds.** Hold ratios as integers and compare by cross-multiplication; check zero and range.
 10. **A test that passes without the behaviour.** Ask of each test: what breaks if I remove the fix?
+11. **A local gate that is not CI's gate.** A builder's "gates clean" missed a Checkstyle rule on test sources, and CI failed twice. Run `scripts/ci-local.sh` (the exact commands CI's build and style jobs run) before every push, and name any CI job it cannot reproduce.
+12. **A claim with no test behind it.** The most common review finding was a guide or Javadoc sentence no test could back ("no test can see it", "the CAS masks the bug", "oldest first", "a little CPU"). The builder keeps a claims table in the PR body (claim, test or mutant that backs it, or "unbacked: reworded"), and the reviewer starts from it.
+13. **Numbers copied from a hand-back.** Subagents misreported test counts and coverage. The task lead measures (`scripts/pr-facts.sh`: changed lines, `@Test` count, CI status) and never copies a figure from a report into a PR comment.
+14. **A fix that adds logic and is never re-read.** A fix commit that adds production code (not only tests and wording) gets a delta review of that commit alone before merge. Its own first version may be wrong.
+15. **Parallel PRs editing one shared table.** README and deviation tables conflict on every parallel PR. Use one file per unit plus a generated index, or `.gitattributes` `merge=union` for append-only tables.

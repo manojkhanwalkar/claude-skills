@@ -249,6 +249,34 @@ class UsageReportTest(unittest.TestCase):
         listing = json.loads(out.getvalue())["skill_listing"]
         self.assertEqual((0.02, 16000), (listing["budget_share"], listing["budget"]))
 
+    def test_project_counts_only_matching_folders(self):
+        other = self.root / "-home-me-other"
+        other.mkdir()
+        (other / "s2.jsonl").write_text(json.dumps(assistant(NOW, msg_id="o1")))
+        self.assertEqual(2, self.run_report()["sessions"])
+        r = u.report(u.collect(self.root, self.since, "me-other"), self.since, 10)
+        self.assertEqual((1, 1160, 0), (r["sessions"], r["main_tokens"], r["agents"]))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(0, u.main(["--projects", str(self.root), "--since", "2026-11-11", "--json",
+                                        "--project", "me-proj"]))
+        self.assertEqual(1, json.loads(out.getvalue())["sessions"])
+        out = io.StringIO()
+        with redirect_stdout(out):                       # the full folder name starts with a dash
+            self.assertEqual(0, u.main(["--projects", str(self.root), "--since", "2026-11-11", "--json",
+                                        "--project=-home-me-other"]))
+        self.assertEqual(1160, json.loads(out.getvalue())["main_tokens"])
+
+    def test_empty_project_is_refused(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            u.main(["--projects", str(self.root), "--project="])
+
+    def test_project_matching_nothing_fails(self):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(1, u.main(["--projects", str(self.root), "--project", "zz-none"]))
+        self.assertIn("No project folder matches", err.getvalue())
+
     def test_no_skills_line(self):
         self.assertIn("- none", u.markdown(u.report(u.Stats(), self.since, 5)))
 
