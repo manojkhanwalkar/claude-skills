@@ -24,7 +24,7 @@ Rule 15 in `~/.claude/CLAUDE.md`: every project, and every enhancement of an exi
 - Mutation testing: where the stack has a tool (PIT for Java), run it nightly on the changed packages, report-only, as an extra CI job (rule 8); it does not replace the reviewer's mutants.
 - Wait for CI with `scripts/wait-ci.sh <pr>`, one call per PR, not a sleep plus `--watch` plus retries (E8).
 - After a usage-limit stop, resume the stopped agents once and start no new agent until the reset (E14).
-- Run `post-merge-sync` after each merged batch on the cheapest tier (`haiku` at low effort), not by hand in the lead.
+- Run `post-merge-sync` after each merged batch on the cheapest tier (`haiku` at low effort), not by hand in the lead. That agent records the design doc and diagram as pending; the lead then runs `post-merge-sync --docs` once for the batch.
 - Start a fresh lead session after each merged batch, after about 8 merged PRs, or after any compaction, with a `resume-here` memory (open PRs, running agents, next step); PRs, project memory and the design doc carry the state.
 
 Nothing here relaxes a gate: the independent review, security pass, CI, coverage and style checks run exactly as before.
