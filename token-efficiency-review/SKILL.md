@@ -29,6 +29,8 @@ The rules in `efficiency.md` (in this repo) and any efficiency rules in the user
 2. Note the headline numbers: total tokens, the share spent by background agents, cache reads (re-reading a long conversation) and writes, output tokens, compactions, API errors (rate limits), polling commands (sleeps and checks calls that don't wait by themselves; one background `--watch` is the recommended pattern and isn't counted), the tools whose results took the most characters, results repeated with the same size (the **Times** column: usually the same guide or file loaded again), the skills and slash commands used, and the **Skill listing** section: how many characters the installed skills' descriptions take against Claude Code's listing budget (1% of the context window by default, or `skillListingBudgetFraction` from `~/.claude/settings.json` (`--settings` names another file), at about 4 characters per token, shared with built-in and plugin skills; over it, some skills are listed without a description and trigger worse).
 3. Read the previous report, `~/.claude/token-efficiency/reports/latest.md`, if it exists, before Phase 3 overwrites it, to see the trend.
 
+**If the script is refused or fails**, stop: write no report, leave `last-run` alone, and say which command was refused. Never read the transcripts another way. A report without numbers would pass for a real one.
+
 ## Phase 2 – Compare with the rules
 
 Read `efficiency.md` (`${CLAUDE_SKILL_DIR}/../efficiency.md`), the conventions in `${CLAUDE_SKILL_DIR}/../CONVENTIONS.md`, and the efficiency rules in `~/.claude/CLAUDE.md` if it has any, and check what the numbers show against each rule. Below, **E***n* is row *n* of `efficiency.md`'s table:
@@ -74,10 +76,11 @@ Write the report's **Generated** timestamp (the script's clock, with its zone, f
 The review is meant to run about every 10 days. It reads local files, so it runs on the user's machine, not as a cloud routine: a systemd user timer (Linux) or launchd agent (macOS) runs it headless in report-only mode, for example on the 1st, 11th and 21st of each month:
 
 ```bash
-claude -p "/token-efficiency-review --report-only" --allowedTools \
+python3 -I ${CLAUDE_SKILL_DIR}/scripts/scheduled_run.py -- \
+  claude -p "/token-efficiency-review --report-only" --allowedTools \
   "Skill" "Read(<skills root>/**)" "Read(~/.claude/token-efficiency/**)" "Read(~/.claude/CLAUDE.md)" \
   "Bash(python3 -I ${CLAUDE_SKILL_DIR}/scripts/usage_report.py *)" \
   "Edit(~/.claude/token-efficiency/**)" "Bash(notify-send *)"
 ```
 
-`<skills root>` is the folder that holds this skill's folder, written as an absolute path: `~/.claude/skills` for a clone, the parent of `${CLAUDE_SKILL_DIR}` for a plugin install. `Edit(...)` rules also cover Write. These permissions let it run only the report script (typed with exactly the path Phase 1 uses), read the skills and its own reports, and write inside `~/.claude/token-efficiency/`; it cannot read transcripts directly, run other code or touch the user's rules. The user then reads `latest.md` and runs `/token-efficiency-review` in a normal session to apply what they accept.
+`<skills root>` is the folder that holds this skill's folder, written as an absolute path: `~/.claude/skills` for a clone, the parent of `${CLAUDE_SKILL_DIR}` for a plugin install. `scripts/scheduled_run.py` fails the job and sends a notification unless the run wrote a new report and `last-run`, since `claude -p` exits 0 even when a tool was refused. **Write the script path in the `Bash(...)` rule out in full:** `~` is not expanded there as it is in `Read` and `Edit` rules, so a rule with `~` refuses the absolute command the skill runs (in a systemd unit, `%h` is expanded by systemd and works). After setting up or changing the schedule, start the job once by hand and check that `latest.md` is new. `Edit(...)` rules also cover Write. These permissions let it run only the report script (typed with exactly the path Phase 1 uses), read the skills and its own reports, and write inside `~/.claude/token-efficiency/`; it cannot read transcripts directly, run other code or touch the user's rules. The user then reads `latest.md` and runs `/token-efficiency-review` in a normal session to apply what they accept.
