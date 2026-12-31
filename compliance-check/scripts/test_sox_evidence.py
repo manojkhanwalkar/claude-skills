@@ -108,6 +108,11 @@ class BranchControlsTest(unittest.TestCase):
         weak = dict(self.STRONG, required_pull_request_reviews={"required_approving_review_count": 1})
         self.assertEqual(ids(self.check(weak, [])), [("SOX-CM2", "Medium", "branch main")])
 
+    def test_code_owner_reviews_under_classic_protection(self):
+        for value in (True, False):
+            p = dict(self.STRONG, required_pull_request_reviews={"require_code_owner_reviews": value})
+            self.assertIs(sx.branch_controls(p, [])["code_owners"], value)
+
     def test_status_checks_by_checks_list(self):
         p = dict(self.STRONG, required_status_checks={"checks": [{"context": "ci"}]})
         self.assertTrue(sx.branch_controls(p, [])["status_checks"])
@@ -141,6 +146,20 @@ class ChangeTest(unittest.TestCase):
                    review("dependabot[bot]"), review("rev", state="COMMENTED")]
         pack, _ = self.run_check([pr(2, reviews=reviews)])
         self.assertEqual(ids(pack), [("SOX-CM8", "High", "PR #2")])
+
+    def test_a_later_change_request_withdraws_the_approval(self):
+        approve = review("rev", at="2026-02-01T08:00:00Z")
+        refuse = review("rev", at="2026-02-01T09:00:00Z", state="CHANGES_REQUESTED")
+        for reviews in ([approve, refuse], [refuse, approve]):  # gh's order isn't relied on
+            pack, rows = self.run_check([pr(2, reviews=reviews)])
+            self.assertEqual(ids(pack), [("SOX-CM8", "High", "PR #2")])
+            self.assertEqual(rows[0]["approvers"], [])
+        for extra in (review("rev", at="2026-02-01T09:30:00Z"), review("other", at="2026-02-01T08:30:00Z")):
+            self.assertEqual(self.run_check([pr(2, reviews=[approve, refuse, extra])])[0].exceptions, [])
+        # A comment, or a change request after the merge, takes nothing back.
+        for state, at in (("COMMENTED", "2026-02-01T09:00:00Z"), ("CHANGES_REQUESTED", "2026-02-02T00:00:00Z")):
+            later = review("rev", at=at, state=state)
+            self.assertEqual(self.run_check([pr(2, reviews=[approve, later])])[0].exceptions, [])
 
     def test_extra_bot_logins(self):
         pack, _ = self.run_check([pr(2, reviews=[review("approve-app")])], bots=sx.KNOWN_BOTS | {"approve-app"})
@@ -185,6 +204,21 @@ class MainlineTest(unittest.TestCase):
         self.assertEqual(sx.mainline([]), [])
         self.assertEqual([c["sha"] for c in sx.mainline([commit("R")])], ["R"])
 
+    def test_a_commit_missing_from_the_list_is_looked_up_while_listed_ones_remain(self):
+        older = {"X": commit("X", ["Y"]), "Y": commit("Y", ["P"])}
+        asked = []
+
+        def unlisted(sha):
+            asked.append(sha)
+            return older.get(sha)
+
+        listed = [commit("N", ["X", "F"]), commit("F", ["P"]), commit("P", ["D"]), commit("D", ["old"])]
+        self.assertEqual([c["sha"] for c in sx.mainline(listed, unlisted)], ["N", "X", "Y", "P", "D"])
+        self.assertEqual(asked, ["X", "Y", "old"])  # "old" because F is unvisited: one call to know
+        asked.clear()
+        sx.mainline([commit("N", ["P"]), commit("P", ["old"])], unlisted)
+        self.assertEqual(asked, [])  # everything listed was visited, so the chain left the period
+
     def test_cycle_in_bad_data_terminates(self):
         self.assertEqual(len(sx.mainline([commit("X", ["Y"]), commit("Y", ["X"])])), 2)
 
@@ -224,6 +258,19 @@ class OperationsTest(unittest.TestCase):
         rows = sx.check_runs(pack, runs)
         self.assertEqual(ids(pack), [("SOX-OPS1", "Medium", "workflow nightly")])
         self.assertEqual({r["workflow"]: r["failures"] for r in rows}, {"ci": 1, "nightly": 1, "recover": 1})
+
+    def test_every_failing_conclusion_counts(self):
+        for conclusion in ("failure", "timed_out", "startup_failure"):
+            pack = sx.Pack()
+            rows = sx.check_runs(pack, [{"name": "nightly", "event": "schedule", "conclusion": conclusion}])
+            self.assertEqual((ids(pack), rows[0]["failures"]), ([("SOX-OPS1", "Medium", "workflow nightly")], 1))
+
+    def test_a_run_in_progress_does_not_hide_the_failure_before_it(self):
+        runs = [{"name": "nightly", "event": "schedule", "conclusion": "failure", "created_at": "2026-01-01"},
+                {"name": "nightly", "event": "schedule", "conclusion": None, "created_at": "2026-01-02"}]
+        pack = sx.Pack()
+        sx.check_runs(pack, runs)
+        self.assertEqual(ids(pack), [("SOX-OPS1", "Medium", "workflow nightly")])
 
     def test_retention_gap(self):
         since = dt.date(2026, 1, 1)
@@ -300,6 +347,7 @@ def full_fake(api=None, cli=None):
             {"id": 2, "sha": D1, "created_at": "2026-02-02T00:00:00Z"},
             {"id": 3, "sha": E1, "created_at": "2026-02-03T00:00:00Z"},
             {"id": 4, "sha": "zz" * 20, "created_at": "2025-12-01T00:00:00Z"},
+            {"id": 5, "sha": D1, "created_at": "2026-04-01T00:00:00Z"},
         ],
         f"repos/{REPO}/releases": [],
         f"repos/{REPO}/actions/runs": [
@@ -342,7 +390,8 @@ class GatherAllTest(unittest.TestCase):
             self.assertIn(expected, got)
         self.assertNotIn(("SOX-CM8", "High", f"commit {R1[:12]}"), got)  # rebase-merged via PR 12
         self.assertFalse(any(F1 in str(c) for c in gh.calls))  # branch commit reached main via L1
-        self.assertFalse(any("deployment 4" in e["item"] for e in pack.exceptions))  # outside the period
+        for outside in ("deployment 4", "deployment 5"):  # before and after the period
+            self.assertFalse(any(outside in e["item"] for e in pack.exceptions))
         self.assertFalse(any("staging" in e["item"] for e in pack.exceptions))  # filtered by --environment
         self.assertTrue(any(f"{E1[:12]}: PR lookup failed" in g for g in pack.gaps))
         self.assertEqual(pack.evidence["access"]["listing"]["admin"], ["boss"])
@@ -351,6 +400,47 @@ class GatherAllTest(unittest.TestCase):
         self.assertEqual(pr_call[pr_call.index("--base") + 1], "main")
         self.assertNotIn("Dev Person", json.dumps(pack.evidence))
         self.assertNotIn("dev@example.com", json.dumps(pack.evidence))
+
+    def test_a_direct_push_with_an_older_date_does_not_hide_what_is_below_it(self):
+        n, x, p, d = ("a0" * 20, "b0" * 20, "c0" * 20, "d0" * 20)
+        api = {f"repos/{REPO}/commits?sha=main": [commit(n, [x]), commit(p, [d]), commit(d, ["old"])],  # not x
+               f"repos/{REPO}/commits?sha={x}&since={SINCE}": [commit(p, [d])],
+               f"commits/{n}/pulls": [{"number": 1, "merged_at": "2026-02-01"}],
+               f"commits/{p}/pulls": [{"number": 2, "merged_at": "2026-02-01"}],
+               f"commits/{x}/pulls": [], f"commits/{d}/pulls": [],
+               f"repos/{REPO}/commits/{x}": commit(x, [p])}
+
+        def flagged(pack):
+            return sorted(e["item"] for e in pack.exceptions if e["item"].startswith("commit "))
+
+        pack = self.gather(full_fake(api=api))
+        self.assertEqual(flagged(pack), [f"commit {x[:12]}", f"commit {d[:12]}"])
+        self.assertNotIn("dev@example.com", json.dumps(pack.evidence))
+        # What can't be followed is a gap, never silence.
+        failed = self.gather(full_fake(api={**api, f"repos/{REPO}/commits/{x}": sx.GhError("HTTP 500")}))
+        self.assertTrue(any(f"not followed past {x[:12]}" in g and "HTTP 500" in g for g in failed.gaps))
+        capped = self.gather(full_fake(api=api), max_lookups=1)
+        self.assertTrue(any(f"not followed past {x[:12]}" in g and "--max-lookups" in g for g in capped.gaps))
+        # The same shape with nothing of the period below x is the ordinary end of the period.
+        side = self.gather(full_fake(api={**api, f"repos/{REPO}/commits?sha={x}&since={SINCE}": []}))
+        self.assertEqual(flagged(side), [])
+        self.assertFalse(any("not followed" in g for g in side.gaps))
+
+    def test_hidden_bypass_actors_are_a_gap(self):
+        def gaps(ruleset):
+            pack = self.gather(full_fake(api={f"repos/{REPO}/rulesets/77": ruleset}))
+            return [g for g in pack.gaps if "ruleset_77" in g]
+        self.assertEqual(gaps({"name": "main rules"}),
+                         ["change/ruleset_77: bypass actors not visible (needs admin)"])
+        self.assertEqual(gaps({"name": "main rules", "bypass_actors": []}), [])
+        self.assertEqual(len(gaps(sx.GhError("HTTP 403"))), 1)
+
+    def test_the_clone_token_is_not_kept(self):
+        gh = full_fake()
+        gh.api_map[f"repos/{REPO}"] = {"default_branch": "main", "visibility": "private", "temp_clone_token": "SENTINEL"}
+        pack = self.gather(gh)
+        self.assertNotIn("SENTINEL", json.dumps(pack.evidence))
+        self.assertEqual(pack.evidence["repo"]["meta"], {"default_branch": "main", "visibility": "private"})
 
     def test_unreadable_protection_is_a_gap_not_a_finding(self):
         gh = full_fake(api={f"repos/{REPO}/branches/main/protection": sx.GhError("HTTP 403: Must have admin"),
@@ -418,6 +508,12 @@ class OutputAndMainTest(unittest.TestCase):
                 sx.write_pack(pack, out, text)
                 for name in ("access.json", "exceptions.json", "summary.md", "MANIFEST.sha256"):
                     self.assertEqual((out / name).stat().st_mode & 0o777, 0o600, name)
+
+    def test_a_title_cannot_break_a_summary_row(self):
+        pack = sx.Pack()
+        pack.flag("SOX-AC7", "Medium", "deploy key a|b\r\n# c", "x")
+        text = sx.render_summary(pack, REPO, SINCE, UNTIL, "now")
+        self.assertIn("| Medium | SOX-AC7 | deploy key a\\|b # c | x |\n", text)
 
     def test_main_writes_pack(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
