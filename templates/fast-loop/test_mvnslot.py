@@ -1,4 +1,5 @@
 """Tests for mvnslot.sh with a lock folder of their own (never the user's real slots)."""
+import fcntl
 import os
 import pathlib
 import shutil
@@ -38,9 +39,22 @@ class MvnSlotTest(unittest.TestCase):
         (self.root / name).mkdir()
         return shutil.copy(HERE / "mvnslot.sh", self.root / name)
 
-    def run_script(self, *command):
+    def run_script(self, *command, **options):
         return subprocess.run([str(HERE / "mvnslot.sh"), *command], env=self.env, capture_output=True,
-                              text=True, timeout=20)
+                              text=True, timeout=20, **options)
+
+    def lock(self, n):
+        """Take slot n as another build would; raises BlockingIOError when it is held."""
+        self.locks.mkdir(mode=0o700, exist_ok=True)
+        file = open(self.locks / f"mvn{n}.lock", "w", encoding="utf-8")
+        self.addCleanup(file.close)
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def wait_for(self, path):
+        end = time.monotonic() + 30
+        while not path.exists() and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertTrue(path.exists(), f"{path.name} never came")
 
     def count(self, kind):
         return len(list(self.root.glob(f"{kind}.*")))
@@ -70,6 +84,62 @@ class MvnSlotTest(unittest.TestCase):
         finally:
             for pid in left:
                 os.kill(pid, signal.SIGKILL)
+
+    def test_a_stopped_wrapper_stops_the_build_and_holds_the_slot_until_it_has_ended(self):
+        # Stopped, the build still needs a moment: it ends when "go" comes. `timeout` gives it a process
+        # group of its own, as in the documented call.
+        build = ('trap \'touch "$DIR/stopping"\' TERM; touch "$DIR/up"; '
+                 'until [ -f "$DIR/go" ] || [ $SECONDS -ge 60 ]; do "$REAL_SLEEP" 0.05; done; exit 7')
+        signals = [s for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+                   if signal.getsignal(s) != signal.SIG_IGN]  # an ignored signal stays ignored in bash
+        for signum in signals:
+            with self.subTest(signum):
+                run = subprocess.Popen([str(HERE / "mvnslot.sh"), "timeout", "-s", "KILL", "60", "bash", "-c", build],
+                                       env=self.env)
+                try:
+                    self.wait_for(self.root / "up")
+                    run.send_signal(signum)
+                    self.wait_for(self.root / "stopping")
+                    self.assertIsNone(run.poll())
+                    self.assertRaises(BlockingIOError, self.lock, 1)
+                finally:
+                    (self.root / "go").touch()
+                    code = run.wait(timeout=60)
+                self.assertEqual(7, code)
+                for name in ("up", "stopping", "go"):
+                    (self.root / name).unlink()
+
+    def test_the_command_reads_the_callers_input(self):
+        self.assertEqual("typed", self.run_script("cat", input="typed").stdout)
+
+    def test_no_slot_within_20_minutes_is_exit_75(self):
+        self.lock(1)
+        self.lock(2)
+        # The clock's readings: the start, a second before the limit, the limit.
+        self.stub("date", """#!/bin/bash
+n=$(cat "$DIR/reads" 2>/dev/null || echo 0); echo $((n + 1)) > "$DIR/reads"
+readings=(1000 2199 2200); echo "${readings[n]}"
+""")
+        done = self.run_script("touch", str(self.root / "ran"))
+        self.assertEqual((75, "mvnslot: no Maven slot within 20 minutes\n"), (done.returncode, done.stdout))
+        self.assertEqual(1, self.count("waiting"))
+        self.assertFalse((self.root / "ran").exists())
+
+    def test_the_default_lock_folder(self):
+        # Stubs that create nothing and refuse the folder: the user's real slots are only named.
+        self.stub("mkdir", "#!/bin/bash\nexit 0\n")
+        self.stub("stat", "#!/bin/bash\nexit 1\n")
+        user = pathlib.Path(f"/run/user/{os.getuid()}")
+        usual = user if user.is_dir() and os.access(user, os.W_OK) else pathlib.Path("/tmp")
+        for value, base in ((None, usual), ("", usual), (str(self.root / "missing"), pathlib.Path("/tmp")),
+                            ("relative", pathlib.Path("/tmp"))):
+            self.env.pop("XDG_RUNTIME_DIR", None)
+            if value is not None:
+                self.env["XDG_RUNTIME_DIR"] = value
+            done = self.run_script("touch", str(self.root / "ran"))
+            self.assertEqual(77, done.returncode, value)
+            self.assertIn(f"mvnslot: {base}/mvnslot-{os.getuid()} must be", done.stderr, value)
+        self.assertFalse((self.root / "ran").exists())
 
     def test_the_lock_folder_is_private(self):
         self.assertEqual(0, self.run_script("true").returncode)
