@@ -138,6 +138,25 @@ class MvnSlotTest(unittest.TestCase):
         self.assertEqual(130, code)
         self.assertFalse((self.root / "ran").exists())
 
+    def test_the_command_ignores_the_signals_its_caller_ignored_and_no_others(self):
+        signals = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
+        show = ["grep", "^Sig[BI]", "/proc/self/status"]  # the blocked and the ignored signals
+        seen = set()
+        for ignored in ((), (signal.SIGINT,), (signal.SIGQUIT,), (signal.SIGHUP, signal.SIGTERM), signals):
+            def settings(ignored=ignored):
+                for s in signals:
+                    signal.signal(s, signal.SIG_IGN if s in ignored else signal.SIG_DFL)
+            with self.subTest(ignored=ignored):
+                direct = subprocess.run(show, capture_output=True, text=True, timeout=20, preexec_fn=settings).stdout
+                self.assertEqual(direct, self.run_script(*show, preexec_fn=settings).stdout)
+                seen.add(direct)
+        self.assertEqual(5, len(seen))
+
+    def test_a_command_that_cannot_start(self):
+        for command in ("no-such-command", "-x", str(self.root)):
+            with self.subTest(command=command):
+                self.assertEqual(126 if command == str(self.root) else 127, self.run_script(command).returncode)
+
     def test_the_command_reads_the_callers_input(self):
         self.assertEqual("typed", self.run_script("cat", input="typed").stdout)
 

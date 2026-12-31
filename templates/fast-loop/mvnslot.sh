@@ -9,9 +9,13 @@
 # daemon). TERM, INT or HUP to this script stops the command with TERM and keeps the slot until it has
 # ended. One that comes while it still waits for a slot ends this script without starting the command
 # (INT at the latest after the 5 s pause between two tries); one that comes just as the command is
-# started stops it like a running one. SIGKILL can't be passed on: a build whose wrapper was killed that
-# way goes on without a slot. Nor can this script see a build that `timeout` itself lost: GNU coreutils
+# started stops it like a running one. SIGKILL can't be passed on, and QUIT isn't: a build whose wrapper
+# was killed that way goes on without a slot. Nor can this script see a build that `timeout` itself lost: GNU coreutils
 # 9.4 (Ubuntu 24.04; not 9.7) can end without stopping it when the signal comes as it starts it.
+# The command ignores the signals this script's caller ignored and no others. bash starts a background job
+# with INT and QUIT ignored, so the job's `trap -` puts back what bash found when it started (checked with
+# bash 5.2 and 5.3); it needs no other program. If a bash did not do that, the command would run all the
+# same, only with INT and QUIT ignored.
 # Exit: the command's own code (of a stopped `timeout`: the build's code with GNU coreutils, 143 with
 # uutils, as on Ubuntu 26.04), 75 no slot within 20 minutes, 77 the lock folder cannot be used, 130 INT
 # while waiting for a slot.
@@ -37,7 +41,7 @@ while :; do
       # before the process id is known; a wait that a signal cut short is started again.
       build='' stop=''
       trap 'stop=1; [ -z "$build" ] || kill "$build" 2>/dev/null' TERM INT HUP
-      "$@" 9>&- <&0 &
+      ( trap - INT QUIT; exec -- "$@" ) 9>&- <&0 &
       build=$!
       [ -z "$stop" ] || kill "$build" 2>/dev/null
       while stop=''; wait "$build"; code=$?; [ -n "$stop" ]; do :; done
