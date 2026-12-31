@@ -19,12 +19,12 @@ class DependabotAutomergeTest(unittest.TestCase):
         self.workflow = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
         self.steps = {step["name"]: step for step in self.workflow["jobs"]["automerge"]["steps"]}
 
-    def run_step(self, name, gh_exit=0, **env):
-        """(exit code, what the step wrote to GITHUB_OUTPUT, the gh calls it made)."""
+    def run_step(self, name, gh="", **env):
+        """(exit code, what the step wrote to GITHUB_OUTPUT, the gh calls it made); `gh` is the stub's script."""
         with tempfile.TemporaryDirectory() as tmp:
-            gh = Path(tmp) / "gh"
-            gh.write_text(f'#!/usr/bin/env bash\necho "$*" >> "$CALLS"\nexit {gh_exit}\n')
-            gh.chmod(0o755)
+            stub = Path(tmp) / "gh"
+            stub.write_text(f'#!/usr/bin/env bash\necho "$*" >> "$CALLS"\n{gh}\n')
+            stub.chmod(0o755)
             output, calls = Path(tmp) / "output", Path(tmp) / "calls"
             output.touch()
             calls.touch()
@@ -45,11 +45,24 @@ class DependabotAutomergeTest(unittest.TestCase):
         for unreadable in ("", "not json"):
             self.assertEqual("safe=false\n", self.run_step("Decide", UPDATES=unreadable)[1])
 
+    def label(self, gh=""):
+        code, _, calls = self.run_step("Label for a full review", gh, PR_URL="https://github.com/o/r/pull/1")
+        self.assertRegex(calls[-2], r"^label create needs-full-review --force ")
+        self.assertEqual("pr edit https://github.com/o/r/pull/1 --add-label needs-full-review", calls[-1])
+        return code, calls[:-2]
+
+    def test_auto_merge_from_an_earlier_push_is_turned_off_before_the_label(self):
+        off = "pr merge --disable-auto https://github.com/o/r/pull/1"
+        self.assertEqual((0, [off]), self.label())
+        # Turning it off fails: fine when it was not on, an error (after the label) when it is or nobody can tell.
+        for answer, code in (("echo true", 0), ("echo false", 1), ("exit 1", 1)):
+            stub = f'case "$*" in "pr merge"*) exit 1 ;; "pr view"*) {answer} ;; esac'
+            done, calls = self.label(stub)
+            self.assertEqual((code, off), (done, calls[0]), answer)
+            self.assertRegex(calls[1], "^pr view https://github.com/o/r/pull/1 --json autoMergeRequest ")
+
     def test_the_label_is_created_before_it_is_added(self):
-        code, _, calls = self.run_step("Label for a full review", PR_URL="https://github.com/o/r/pull/1")
-        self.assertEqual(0, code)
-        self.assertRegex(calls[0], r"^label create needs-full-review --force ")
-        self.assertEqual(["pr edit https://github.com/o/r/pull/1 --add-label needs-full-review"], calls[1:])
+        self.assertEqual(0, self.label()[0])
         # No checkout, so gh learns the repository from GH_REPO.
         self.assertEqual("${{ github.repository }}", self.steps["Label for a full review"]["env"]["GH_REPO"])
 

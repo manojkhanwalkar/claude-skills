@@ -1,8 +1,9 @@
 # Auto-merge green Dependabot minor and patch groups. GitHub merges the PR only after the
 # repository's required status checks pass (branch protection must require the CI checks, and the
 # repository setting "Allow auto-merge" must be on). A PR that updates any dependency by a major
-# version, or whose update types cannot be read, gets the label `needs-full-review` and is left
-# for the full review of the user's rule 8 and the merge of rule 14. The workflow creates the label
+# version, or whose update types cannot be read, gets the label `needs-full-review`, loses an auto-merge
+# that an earlier push turned on, and is left for the full review of the user's rule 8 and the merge
+# of rule 14. The workflow creates the label
 # (`pull-requests: write` covers that), so a repository needs no setup for it.
 #
 # Safety: this runs on pull_request (the documented Dependabot auto-merge pattern; a
@@ -63,5 +64,14 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
           set -euo pipefail
+          # An earlier push may have been safe and turned auto-merge on: GitHub keeps it on. Turning
+          # it off fails when it is not on, so a failure counts only if the PR still has it.
+          off=true
+          gh pr merge --disable-auto "$PR_URL" ||
+            off=$(gh pr view "$PR_URL" --json autoMergeRequest -q '.autoMergeRequest == null') || off=unknown
           gh label create needs-full-review --force --color D93F0B --description "Not auto-merged: needs a full review"
           gh pr edit "$PR_URL" --add-label needs-full-review
+          if [ "$off" != true ]; then
+            echo "::error::Auto-merge may still be on for $PR_URL: turn it off by hand"
+            exit 1
+          fi
