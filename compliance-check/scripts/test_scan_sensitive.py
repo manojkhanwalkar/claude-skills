@@ -82,7 +82,8 @@ class FieldAndLogTest(unittest.TestCase):
         self.assertIn("sad", kinds("track2_data = x", "a.py"))
         self.assertIn("sad", kinds("String cardCvv;"))
         self.assertIn("sad", kinds("CARD_SECURITY_CODE = 1"))
-        for name in ("CVVCode", "CVVNumber", "cardCVVValue", "PINBlock"):
+        for name in ("CVVCode", "CVVNumber", "cardCVVValue", "PINBlock",
+                     "PINblock", "cardPINblock", "TRACKdata", "MAGstripe"):  # an acronym, then lower case
             self.assertIn("sad", kinds(f"String {name};"), name)
         self.assertEqual(kinds("int cvvx; Correlation cid; pinCode"), [])
 
@@ -271,6 +272,48 @@ class FileWalkTest(unittest.TestCase):
             self.assertEqual(tags, {"a.txt": False, "b.txt": True}, root)
         os.chdir(self.root)
         self.assertEqual(self.run_main(os.path.join("test", "app"))[1].count("[test]"), 2)
+
+    def tags(self, *args):
+        """Each lead's file name and whether it is tagged [test]."""
+        return {os.path.basename(line.split(":")[0]): line.endswith("[test]")
+                for line in self.run_main(*args)[1].splitlines()}
+
+    def test_a_test_is_told_by_the_path_below_the_repository(self):
+        repo = os.path.join(self.root, "test", "repo")  # the folder above the repository says nothing
+        java, main = os.path.join(repo, "src", "test", "java"), os.path.join(repo, "src", "main")
+        inner = os.path.join(repo, "test", "inner")  # a repository inside a test folder of another one
+        for folder, name in ((java, "Data.java"), (main, "Foo.java"), (inner, "Bar.java")):
+            os.makedirs(folder)
+            with open(os.path.join(folder, name), "w") as f:
+                f.write("4539148803436467\n")
+        os.mkdir(os.path.join(repo, ".git"))
+        with open(os.path.join(inner, ".git"), "w") as f:  # a worktree or submodule has a file
+            f.write("gitdir: elsewhere\n")
+        data, foo, bar = {"Data.java": True}, {"Foo.java": False}, {"Bar.java": False}
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        for cwd in (old, self.root, repo, main, java):
+            os.chdir(cwd)
+            for shape in (os.path.abspath, os.path.relpath):
+                with self.subTest(cwd=cwd, shape=shape.__name__):
+                    self.assertEqual(self.tags(shape(java)), data)
+                    self.assertEqual(self.tags(shape(os.path.join(java, "Data.java"))), data)
+                    self.assertEqual(self.tags(shape(main)), foo)
+                    self.assertEqual(self.tags(shape(os.path.join(main, "Foo.java"))), foo)
+                    self.assertEqual(self.tags(shape(repo)), {**data, **foo, **bar})
+
+    def test_a_file_outside_a_repository_is_not_tagged_for_its_parent_folders(self):
+        app = os.path.join(self.root, "test", "app")
+        os.makedirs(app)
+        for name in ("Foo.java", "FooTest.java"):
+            with open(os.path.join(app, name), "w") as f:
+                f.write("4539148803436467\n")
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        os.chdir(os.path.join(self.root, "src"))
+        for folder in (app, os.path.join("..", "test", "app")):
+            self.assertEqual(self.tags(os.path.join(folder, "Foo.java")), {"Foo.java": False})
+            self.assertEqual(self.tags(os.path.join(folder, "FooTest.java")), {"FooTest.java": True})
 
     def test_test_path_patterns(self):
         for p in ("src/test/java/A.java", "tests/a.py", "a/FooTest.java", "a/foo.spec.ts", "a/test_foo.py", "a/foo_test.go"):

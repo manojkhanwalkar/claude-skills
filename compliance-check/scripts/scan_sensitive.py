@@ -12,8 +12,9 @@ Finds leads for the compliance-check skill:
             prohibited (PCI DSS 3.3.1)
   log-pii   a log/print call that mentions a sensitive field name
 
-Hits in test paths are tagged [test] (JSON: "in_test": true). Synthetic data in
-tests is usually fine; real-looking data in tests or fixtures that ship is not.
+Hits in test paths are tagged [test] (JSON: "in_test": true), going by the path below the
+repository root. Synthetic data in tests is usually fine; real-looking data in tests or
+fixtures that ship is not.
 
 Every hit is a lead, not a finding: read the code before reporting it.
 Matched values are never printed in full - only the last four characters.
@@ -34,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import functools
 import json
 import os
 import re
@@ -79,17 +81,21 @@ BRAND_PREFIX = re.compile(
     r"3(0[0-5]|[68])|35(2[89]|[3-8]\d)|5[06-8])"
 )
 SSN = re.compile(r"(?<![\d-])(?!000|666|9\d\d)(\d{3})-(?!00)(\d{2})-(?!0000)(\d{4})(?![\d-])")
-# Matched against a normalised copy of the line (camelCase split with "_", lower
+# Matched against normalised copies of the line (camelCase split with "_", lower
 # case) so snake_case, camelCase and SCREAMING_CASE names all hit.
 SAD_FIELD = re.compile(
     r"(?<![a-z0-9])(cvv2?|cvc2?|cav2|card_?verification(_?(code|value))?|security_?code|"
     r"track_?[12]|track_?data|mag_?stripe|pin_?block)(?![a-z0-9])"
 )
-CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")  # cardCvv, and CVVCode after an acronym
+HUMP = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")  # card|Cvv
+ACRONYM = re.compile(r"(?<=[A-Z])(?=[A-Z][a-z])")  # CVV|Code, but also PI|Nblock
 
 
-def normalise(line: str) -> str:
-    return CAMEL.sub("_", line).lower()
+def sad_field(line: str) -> re.Match | None:
+    """The first sensitive-authentication-data name in the line. An acronym's end can't be told from its
+    letters (CVVCode, PINblock), so the line is read both without and with a split there."""
+    humps = HUMP.sub("_", line)
+    return SAD_FIELD.search(humps.lower()) or SAD_FIELD.search(ACRONYM.sub("_", humps).lower())
 
 
 # Logger names, also with leading underscores (self._logger: "_" passes the lookbehind) and Kotlin's
@@ -189,7 +195,7 @@ def scan_line(path: str, lineno: int, line: str) -> Iterator[Hit]:
     for m in SSN.finditer(line):
         kind = "example-ssn" if m.group(0) in EXAMPLE_SSNS else "ssn"
         yield Hit(path, lineno, kind, mask(m.group(0)))
-    sad = SAD_FIELD.search(normalise(line))
+    sad = sad_field(line)
     if sad:
         yield Hit(path, lineno, "sad", sad.group(0))
     if LOG_CALL.search(line):
@@ -224,11 +230,32 @@ def iter_files(roots: list[str], skipped: list) -> Iterator[tuple[str, str]]:
                 yield path, root
 
 
+@functools.lru_cache(maxsize=None)
+def repo_root(folder: str) -> str | None:
+    """The nearest folder at or above an absolute folder that holds .git (a file in a worktree), or None."""
+    while not os.path.lexists(os.path.join(folder, ".git")):
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+    return folder
+
+
 def test_part(path: str, root: str) -> str:
-    """The part of a path that can mark a test: below the scan root when the root lies outside the current
-    folder, since a parent folder named test says nothing about the project. Otherwise the whole path."""
-    outside = os.path.isabs(root) or os.path.normpath(root).split(os.sep)[0] == ".."
-    return os.path.relpath(path, root) if outside and os.path.isdir(root) else path
+    """The part of a path that can mark a test: below the repository, since a folder above it named test says
+    nothing about the project.
+
+    Outside a repository it is the part below the scan root (a file's own folder), or the path as given when
+    it lies inside the current folder. So src/test/java scanned on its own by absolute path, with no .git
+    above it, is not tagged: a missing tag gets a lead read, a wrong one gets it dismissed.
+    """
+    full = os.path.abspath(path)
+    repo = repo_root(os.path.dirname(full))
+    if repo:
+        return os.path.relpath(full, repo)
+    if os.path.isabs(root) or os.path.normpath(root).split(os.sep)[0] == "..":
+        return os.path.relpath(path, root if os.path.isdir(root) else os.path.dirname(root))
+    return path
 
 
 def read_text(path: str) -> tuple[str | None, str]:
