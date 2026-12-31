@@ -24,7 +24,7 @@ class DependabotAutomergeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             stub = Path(tmp) / "gh"
             stub.write_text(f'#!/usr/bin/env bash\necho "$*" >> "$CALLS"\n{gh}\n')
-            stub.chmod(0o755)
+            stub.chmod(0o700)
             output, calls = Path(tmp) / "output", Path(tmp) / "calls"
             output.touch()
             calls.touch()

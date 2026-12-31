@@ -35,7 +35,7 @@ class PrFactsTest(unittest.TestCase):
         self.root = Path(tmp.name)
         for name, text in (("gh", GH), ("timeout", TIMEOUT)):
             (self.root / name).write_text(text)
-            (self.root / name).chmod(0o755)
+            (self.root / name).chmod(0o700)
         self.tests = self.root / "src" / "test" / "java"
         self.tests.mkdir(parents=True)
 

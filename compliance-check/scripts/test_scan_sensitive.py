@@ -251,7 +251,7 @@ class FileWalkTest(unittest.TestCase):
             err = self.run_main(self.root)[2]
         finally:
             for path in closed:
-                os.chmod(path, 0o755)
+                os.chmod(path, 0o700)  # owner-only is enough to clean up
         self.assertIn("App.java: unreadable (Permission denied)", err)
         self.assertIn("test: unreadable folder", err)
 

@@ -82,7 +82,7 @@ class DeepReviewDueTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             gh = pathlib.Path(tmp) / "gh"
             gh.write_text("#!/bin/sh\necho '[]'\nexit 1\n", encoding="utf-8")
-            gh.chmod(0o755)
+            gh.chmod(0o700)
             with mock.patch.dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}"):
                 with self.assertRaises(subprocess.CalledProcessError):
                     due.merged_prs("main")

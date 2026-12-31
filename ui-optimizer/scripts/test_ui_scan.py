@@ -213,7 +213,7 @@ class PathsAndCliTest(unittest.TestCase):
     @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root POSIX user")
     def test_unreadable_file_is_skipped_not_fatal(self):
         os.chmod("src/hero.png", 0)
-        self.addCleanup(os.chmod, "src/hero.png", 0o644)
+        self.addCleanup(os.chmod, "src/hero.png", 0o600)
         got = [(h.path, h.kind) for h in u.scan_paths(["src"])]
         self.assertIn((os.path.join("src", "index.html"), "script-blocking"), got)
         self.assertFalse(any("hero" in p for p, _ in got))

@@ -241,7 +241,7 @@ class ScanHistoryTest(unittest.TestCase):
         ran = Path(self.tmp.name) / "textconv-ran"
         converter = Path(self.tmp.name) / "convert.sh"
         converter.write_text(f'#!/bin/sh\ntouch "{ran}"\necho nothing\n')
-        converter.chmod(0o755)
+        converter.chmod(0o700)
         self.commit(".gitattributes", "*.conv diff=conv\n", "attributes")
         self.commit("b/a.conv", f"one\n{FAKE_AWS}\ntwo\nthree\n{FAKE_GH}\n", "secrets")
         expected = self.scan()

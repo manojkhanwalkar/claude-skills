@@ -33,7 +33,7 @@ class MvnSlotTest(unittest.TestCase):
 
     def stub(self, name, text):
         (self.bin / name).write_text(text, encoding="utf-8")
-        (self.bin / name).chmod(0o755)
+        (self.bin / name).chmod(0o700)
 
     def copy(self, name):
         (self.root / name).mkdir()
@@ -64,7 +64,9 @@ class MvnSlotTest(unittest.TestCase):
         runs = [subprocess.Popen([s, "bash", "-c", BUILD], env=self.env) for s in scripts]
         try:
             end = time.monotonic() + 30
-            while self.count("started") < 3 and self.count("waiting") < 2 and time.monotonic() < end:
+            # Two wrappers can be waiting before both builds have marked their start; a third start is a failure.
+            while (self.count("started") < 2 or self.count("waiting") < 2) and self.count("started") < 3 \
+                    and time.monotonic() < end:
                 time.sleep(0.02)
             self.assertEqual((2, 2), (self.count("started"), self.count("waiting")))
         finally:
@@ -85,29 +87,56 @@ class MvnSlotTest(unittest.TestCase):
             for pid in left:
                 os.kill(pid, signal.SIGKILL)
 
+    def stop(self, command, signum, holds_slot=True):
+        """Signal a running command whose build ends only when "go" comes; returns the command's exit code."""
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:  # marks of its own: none left from another run
+            marks = pathlib.Path(tmp)
+            run = subprocess.Popen(command, env=dict(self.env, DIR=tmp))
+            try:
+                self.wait_for(marks / "up")
+                run.send_signal(signum)
+                self.wait_for(marks / "stopping")
+                self.assertIsNone(run.poll())
+                if holds_slot:
+                    self.assertRaises(BlockingIOError, self.lock, 1)
+            finally:
+                (marks / "go").touch()
+                code = run.wait(timeout=60)
+            self.assertTrue((marks / "ended").exists(), "the command ended before its build")
+            return code
+
     def test_a_stopped_wrapper_stops_the_build_and_holds_the_slot_until_it_has_ended(self):
-        # Stopped, the build still needs a moment: it ends when "go" comes. `timeout` gives it a process
-        # group of its own, as in the documented call.
-        build = ('trap \'touch "$DIR/stopping"\' TERM; touch "$DIR/up"; '
-                 'until [ -f "$DIR/go" ] || [ $SECONDS -ge 60 ]; do "$REAL_SLEEP" 0.05; done; exit 7')
+        build = ["bash", "-c", 'trap \'touch "$DIR/stopping"\' TERM; touch "$DIR/up"; '
+                 'until [ -f "$DIR/go" ] || [ $SECONDS -ge 60 ]; do "$REAL_SLEEP" 0.05; done; '
+                 'touch "$DIR/ended"; exit 7']
+        # As in the documented call. A stopped `timeout` returns its build's code with GNU coreutils and
+        # 128 + the signal with uutils (Ubuntu 26.04), so ask this machine's: the wrapper must return the same.
+        limited = ["timeout", "-s", "KILL", "60", *build]
+        limited_code = self.stop(limited, signal.SIGTERM, holds_slot=False)
+        self.assertIn(limited_code, (7, 128 + signal.SIGTERM))
         signals = [s for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
                    if signal.getsignal(s) != signal.SIG_IGN]  # an ignored signal stays ignored in bash
         for signum in signals:
-            with self.subTest(signum):
-                run = subprocess.Popen([str(HERE / "mvnslot.sh"), "timeout", "-s", "KILL", "60", "bash", "-c", build],
-                                       env=self.env)
-                try:
-                    self.wait_for(self.root / "up")
-                    run.send_signal(signum)
-                    self.wait_for(self.root / "stopping")
-                    self.assertIsNone(run.poll())
-                    self.assertRaises(BlockingIOError, self.lock, 1)
-                finally:
-                    (self.root / "go").touch()
-                    code = run.wait(timeout=60)
-                self.assertEqual(7, code)
-                for name in ("up", "stopping", "go"):
-                    (self.root / name).unlink()
+            for command, code in ((build, 7), (limited, limited_code)):
+                with self.subTest(signum, command=command[0]):
+                    self.assertEqual(code, self.stop([str(HERE / "mvnslot.sh"), *command], signum))
+
+    @unittest.skipIf(signal.getsignal(signal.SIGINT) == signal.SIG_IGN, "an ignored signal stays ignored in bash")
+    def test_an_interrupt_before_the_command_starts_is_not_lost(self):
+        # The wrapper is held in its own flock, which takes the slot as usual after the signal.
+        self.env["REAL_FLOCK"] = shutil.which("flock")
+        self.stub("flock", '#!/bin/bash\ntouch "$DIR/locking"\n'
+                  'until [ -f "$DIR/go" ] || [ $SECONDS -ge 60 ]; do "$REAL_SLEEP" 0.05; done\n'
+                  'exec "$REAL_FLOCK" "$@"\n')
+        run = subprocess.Popen([str(HERE / "mvnslot.sh"), "touch", str(self.root / "ran")], env=self.env)
+        try:
+            self.wait_for(self.root / "locking")
+            run.send_signal(signal.SIGINT)
+        finally:
+            (self.root / "go").touch()
+            code = run.wait(timeout=60)
+        self.assertEqual(130, code)
+        self.assertFalse((self.root / "ran").exists())
 
     def test_the_command_reads_the_callers_input(self):
         self.assertEqual("typed", self.run_script("cat", input="typed").stdout)

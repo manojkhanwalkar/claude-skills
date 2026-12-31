@@ -60,7 +60,7 @@ class FastTestScriptTest(unittest.TestCase):
         bin_dir.mkdir()
         for name, text in (("javac", JAVAC), ("java", JAVA), ("cp", CP)):
             (bin_dir / name).write_text(text, encoding="utf-8")
-            (bin_dir / name).chmod(0o755)
+            (bin_dir / name).chmod(0o700)
         self.jars = self.root / "repo" / "org" / "junit" / "platform"
         self.engine = self.jar("junit-platform-engine", "1.13.4")
         self.launcher = self.jar("junit-platform-launcher", "1.13.4")

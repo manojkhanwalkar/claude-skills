@@ -7,8 +7,17 @@
 # folder that is a link, belongs to someone else or is open to others is refused.
 # The slot is free as soon as the command ends, even if it left a process behind (a Maven or Kotlin
 # daemon). TERM, INT or HUP to this script stops the command with TERM and keeps the slot until it has
-# ended. SIGKILL can't be passed on: a build whose wrapper was killed that way goes on without a slot.
-# Exit: the command's own code, 75 no slot within 20 minutes, 77 the lock folder cannot be used.
+# ended. One that comes while it still waits for a slot ends this script without starting the command
+# (INT at the latest after the 5 s pause between two tries); one that comes just as the command is
+# started stops it like a running one. SIGKILL can't be passed on: a build whose wrapper was killed that
+# way goes on without a slot. Nor can this script see a build that `timeout` itself lost: GNU coreutils
+# 9.4 (Ubuntu 24.04; not 9.7) can end without stopping it when the signal comes as it starts it.
+# Exit: the command's own code (of a stopped `timeout`: the build's code with GNU coreutils, 143 with
+# uutils, as on Ubuntu 26.04), 75 no slot within 20 minutes, 77 the lock folder cannot be used, 130 INT
+# while waiting for a slot.
+# Until the command starts: without a trap bash drops an INT that comes while it waits for a program of
+# its own (flock, sleep) that ends normally, and the command would start all the same.
+trap 'exit 130' INT
 base=${XDG_RUNTIME_DIR:-/run/user/$UID}
 [[ $base == /* && -d $base && -w $base ]] || base=/tmp
 LOCKDIR=$base/mvnslot-$UID
