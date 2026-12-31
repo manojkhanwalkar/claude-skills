@@ -17,6 +17,7 @@ import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
  * when no test started (a wrong class, or only disabled tests).
  */
 public final class RunTests {
+  /** Runs the classes named in {@code args}, prints up to 8 failures and exits with 0, 1 or 2. */
   public static void main(String[] args) {
     var selectors = new ArrayList<org.junit.platform.engine.DiscoverySelector>();
     for (String a : args) {

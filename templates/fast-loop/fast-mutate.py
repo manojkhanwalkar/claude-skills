@@ -60,6 +60,10 @@ def is_green(code, out):
 
 
 def main(argv=None, runner=HERE / "fast-test.sh") -> int:
+    """Check each mutant against a green baseline and return the exit status listed above (0, 1 or 2).
+
+    `argv` is the command line without the program name; `runner` runs the tests as fast-test.sh does.
+    """
     argv = sys.argv[1:] if argv is None else argv
     wt = pathlib.Path(argv[0]).resolve()
     with open(argv[1], encoding="utf-8") as f:
