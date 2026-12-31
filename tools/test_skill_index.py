@@ -364,6 +364,34 @@ class Profile(unittest.TestCase):
         self.assertEqual(self.repo.settings(), {"skillOverrides": {"mine": "off"}})
         self.assertFalse(si.record_path(self.repo.settings_path(), self.repo.records).exists())
 
+    def test_reset_keeps_an_entry_the_user_had_set_to_the_same_value(self):
+        self.repo.write_settings({"skillOverrides": {"owasp-top10": "on"}})
+        for force in (False, True):
+            self.repo.run(["security"], force=force)
+            self.assertEqual("on", self.repo.settings()["skillOverrides"]["crypto-review"])
+            self.repo.run(reset=True)
+            self.assertEqual({"skillOverrides": {"owasp-top10": "on"}}, self.repo.settings())
+
+    def test_reset_removes_the_entry_of_a_skill_that_left_the_index(self):
+        self.repo.run(["agents"])
+        renamed = json.loads(json.dumps(INDEX).replace("crypto-review", "crypto-audit"))
+        self.repo.write_index(renamed)
+        (self.repo.root / "crypto-review").rename(self.repo.root / "crypto-audit")
+        for _ in range(2):  # the record survives a second rerun too
+            self.assertIn("2 skills set on, 2 set to name-only", self.repo.run(["agents"]))
+        self.assertEqual("name-only", self.repo.settings()["skillOverrides"]["crypto-review"])
+        self.repo.run(reset=True)
+        self.assertEqual({}, self.repo.settings())
+
+    def test_nothing_is_written_when_nothing_changes(self):
+        with patch.object(si, "git_ignored", return_value=False):
+            self.assertNotIn("note:", self.repo.run(reset=True))
+        self.assertFalse(self.repo.settings_path().exists())
+        path = self.repo.write_settings({})
+        path.write_text('{"skillOverrides": {},\n\n"model": "x"}', encoding="utf-8")
+        self.repo.run(reset=True)
+        self.assertEqual('{"skillOverrides": {},\n\n"model": "x"}', path.read_text(encoding="utf-8"))
+
     def test_bad_settings_and_record_files(self):
         path = self.repo.write_settings({})
         path.write_text("{oops", encoding="utf-8")
