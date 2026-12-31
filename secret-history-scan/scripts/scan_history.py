@@ -60,17 +60,25 @@ KEY_END = re.compile(r"-----END ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----")
 KEY_MAX_LINES = 200
 
 # "<something>password<something> = value" in code, JSON, YAML or .env form, also with := (Go), =>
-# (Ruby, PHP) or a comparison. The name is a whole run
-# of name characters (the lookbehind anchors it at the run's start) and is checked for a secret-ish
-# word apart: one pattern with the word between two unbounded runs is quadratic on a long run (a hex
-# blob or minified line), which stalled the scan for minutes per line.
-NAME_ASSIGN = re.compile(r"(?<![\w.-])([\w.-]+)[\"']?\s*\??([:!]?={1,3}>?|:)\s*")
+# (Ruby, PHP), a comparison, or an operator such as += or ||=. The name may be a key in brackets
+# (config["password"] = ...) or a C array (password[] = ...). It is a whole run of name characters
+# (the lookbehind anchors it at the run's start) and is checked for a secret-ish word apart: one
+# pattern with the word between two unbounded runs is quadratic on a long run (a hex blob or
+# minified line), which stalled the scan for minutes per line.
+NAME_ASSIGN = re.compile(r"(?<![\w.-])([\w.-]+)(?:[\"']?(\])|(\[\w{0,40}\])|[\"'])?\s*(\??)"
+                         r"((?:[:!+]|\|\||\?\?|&&)?={1,3}>?|:)\s*")
+# Go's "var password string = " and SQL's "password varchar(20) := ": a type stands between. PHP's
+# "$password .= " has the same shape.
+DECLARED = re.compile(r"(?<![\w.-])([\w.-]+)[ \t]{1,4}[\w.]{1,40}(?:\(\d{1,4}\))?[ \t]{0,4}:?=[ \t]{0,4}(?=[\"'`])")
 # A declared type between ":" and "=" (TypeScript, Python, Kotlin, Swift, Rust). It counts only when
 # a quoted value follows, so a YAML value is never taken for a type. Every part is bounded.
 TYPE_ASSIGN = re.compile(r"(?:&(?:'static )?)?\[{0,2}[A-Za-z_][\w.]{0,80}(?:[<\[][^\"'=;]{0,80}[>\]])?\]{0,2}[?!]?"
                          r"(?:\s{0,4}\|\s{0,4}[\w.]{1,80}){0,4}\s{0,8}=\s{0,8}(?=[\"'])")
 GENERIC_NAME = re.compile(r"(?i)password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token")
-GENERIC_VALUE = re.compile(r"([\"']?)([^'\"\s,;]{12,})")
+# The quote may be a triple one or carry a prefix, as in b"..." or @"..." (not r"...": mostly a pattern).
+GENERIC_VALUE = re.compile(r"((?:[bBuU@$]{0,2}(?:\"{3}|'{3}|[\"']))?)([^'\"\s,;]{12,})")
+# A validation rule or a dotted key ('password' => 'required|string|min:8') is not a value.
+RULE_WORDS = re.compile(r"(?:[a-z_-]+|\d{1,4})(?:[|:.](?:[a-z_-]+|\d{1,4}))+")
 NOT_A_SECRET_NAME = re.compile(r"(?i)tokens|tokenizer|token_?(?:type|count|limit|url|endpoint|file|path)")
 CODE_LIKE = re.compile(r"\(|^[A-Za-z_]\w*\.[A-Za-z_]")  # a call, or self.x / os.environ / process.env
 # The user may be empty (redis://:password@host). A password holding "/" is matched up to a bound: without
@@ -80,10 +88,17 @@ RANDOM_LOOKING = re.compile(r"[A-Za-z0-9_+/=\-]{12,}")
 # Key material: a base64 line, a PEM header field, or a blank line inside the block. Lines kept
 # in a block are still scanned for other secrets, so a bare token after a stray header is found.
 BASE64_BODY = re.compile(r"^\s*(?:[A-Za-z0-9+/=]+|(?:Proc-Type|DEK-Info|Version|Comment): .*)?\s*$")
-# For the --context view: any assignment to a secret-ish name, whatever the value's length.
-CONTEXT_NAME = re.compile(r"(?i)pass|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token|credential|pin")
-CONTEXT_VALUE = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s,;]+")
-QUOTED = re.compile(r"(\"[^\"]{6,}\"|'[^']{6,}')")
+# For the --context view: any assignment to a secret-ish name, whatever the value's length. An unquoted
+# value may hold spaces and commas, so it runs to the end of the line.
+CONTEXT_NAME = re.compile(r"(?i)pass|pw|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token|credential|pin")
+CONTEXT_VALUE = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|.+")
+# On a line that names a secret: from the first quote to the end, since an apostrophe or an odd escape can
+# upset the pairing of quotes. On other lines: a string, also one that doesn't end on its line (a pattern
+# that needs the end is quadratic without one).
+FROM_QUOTE = re.compile(r"[\"'`].+")
+STRING = re.compile(r"([\"'`])(?:\\.|(?!\1)[^\\])*(?:\1|\\?$)")
+PLAIN_STRING = re.compile(r"[\"'`][a-z ]*[\"'`]?")
+XML_TEXT = re.compile(r"(>|\[CDATA\[)([^<>]+)")
 GENERIC_MIN_ENTROPY = 3.5
 PLACEHOLDER = re.compile(r"(?i)(example|placeholder|changeme|dummy|xxxx|your[_-]|<|\$\{|\{\{|\$\(|%\()")
 SHORT = 20  # values shorter than this get no visible prefix
@@ -133,13 +148,31 @@ def assignments(line: str, name: re.Pattern, value: re.Pattern):
     while (match := NAME_ASSIGN.search(line, pos)):
         found = None
         if name.search(match.group(1)):
-            typed = TYPE_ASSIGN.match(line, match.end()) if match.group(2) == ":" else None
+            typed = TYPE_ASSIGN.match(line, match.end()) if match.group(5) == ":" else None
             found = value.match(line, typed.end() if typed else match.end())
         if found:
             yield match, found
             pos = found.end()
         else:
             pos = match.end()
+
+
+def generic_values(line: str):
+    """Yield (name, value, whether it counts only if it looks random) for each assignment to a secret-ish name."""
+    for match, found in assignments(line, GENERIC_NAME, GENERIC_VALUE):
+        name, in_brackets, array, optional, operator = match.groups()
+        quote, value = found.groups()
+        if not quote and (CODE_LIKE.search(value) or optional and operator == ":"):  # or TypeScript's "token?: SomeType"
+            continue
+        if operator == "=>" and quote and RULE_WORDS.fullmatch(value):
+            continue
+        # After "=>", ":=" or a key in brackets an unquoted word is mostly a variable, and a comparison or a
+        # "+=" is mostly with an ordinary word.
+        plain = operator in (":", "=") and not in_brackets and not array
+        yield name, value, not (plain or quote and operator in (":", "=", ":=", "=>"))
+    for match in DECLARED.finditer(line):
+        if GENERIC_NAME.search(match.group(1)) and (found := GENERIC_VALUE.match(line, match.end())):
+            yield match.group(1), found.group(2), True  # "password class=" in HTML has the same shape
 
 
 def find_in_line(line: str):
@@ -153,15 +186,10 @@ def find_in_line(line: str):
             if value not in seen:  # an Anthropic key also matches the OpenAI shape
                 seen.add(value)
                 yield rule, value
-    for match, found in assignments(line, GENERIC_NAME, GENERIC_VALUE):
-        (name, operator), quote, value = match.groups(), found.group(1), found.group(2)
+    for name, value, only_random in generic_values(line):
         if value in seen or PLACEHOLDER.search(value) or entropy(value) < GENERIC_MIN_ENTROPY:
             continue
-        if NOT_A_SECRET_NAME.search(name) or (not quote and CODE_LIKE.search(value)):
-            continue
-        # After "=>" and ":=" an unquoted word is mostly a variable, and a comparison is mostly with an
-        # ordinary word, so there the value must look random.
-        if operator not in (":", "=") and not (quote and operator in (":=", "=>")) and not mixed(value, True):
+        if NOT_A_SECRET_NAME.search(name) or only_random and not mixed(value, True):
             continue
         if any(pattern.search(value) for _, pattern in RULES):
             continue
@@ -356,21 +384,23 @@ def mask_known(text: str) -> str:
     return text
 
 
+def hidden(match: re.Match) -> str:
+    return f"…({len(match.group())} chars)"
+
+
 def mask_line(text: str, finding_line: bool = False) -> str:
     """Mask everything on a line that could be a secret, recognised or not."""
-    text = mask_known(text)
-    pieces, pos = [], 0
-    for match, found in assignments(text, CONTEXT_NAME, CONTEXT_VALUE):
-        pieces += [text[pos:found.start()], f"…({len(found.group())} chars)"]
-        pos = found.end()
-    text = "".join(pieces) + text[pos:]
-    text = URL_PASSWORD.sub(lambda m: f"{m.group(1)}…{m.group(3)}", text)
-    # Quoted strings: all of them on the finding's own line, elsewhere any that hold a digit or symbol.
-    text = QUOTED.sub(
-        lambda m: m.group(0) if not finding_line and re.fullmatch(r"[\"'][a-z ]*[\"']", m.group(0))
-        else f"…({len(m.group(0)) - 2} chars)",
-        text,
-    )
+    named = finding_line or CONTEXT_NAME.search(text)
+    text = URL_PASSWORD.sub(lambda m: f"{m.group(1)}…{m.group(3)}", mask_known(text))
+    if named:  # a default or a concatenated part can stand anywhere on it
+        pieces, pos = [], 0
+        for match, found in assignments(text, CONTEXT_NAME, CONTEXT_VALUE):
+            pieces += [FROM_QUOTE.sub(hidden, text[pos:match.start()]), text[match.start():found.start()], hidden(found)]
+            pos = found.end()
+        text = "".join(pieces) + FROM_QUOTE.sub(hidden, text[pos:])
+        text = XML_TEXT.sub(lambda m: f"{m.group(1)}…({len(m.group(2))} chars)", text)
+    else:  # strings that hold a digit, a symbol or a capital
+        text = STRING.sub(lambda m: m.group() if PLAIN_STRING.fullmatch(m.group()) else hidden(m), text)
     return RANDOM_LOOKING.sub(
         lambda m: m.group(0) if entropy(m.group(0)) < 3.0 or m.group(0).isalpha() else f"…({len(m.group(0))} chars)",
         text,
