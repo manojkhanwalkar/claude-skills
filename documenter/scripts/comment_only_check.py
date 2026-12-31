@@ -6,13 +6,15 @@ Usage: comment_only_check.py START [--repo DIR]
 Compares every file changed since START (committed, staged, unstaged, and untracked source files)
 with its START version:
   * Java, Kotlin, TypeScript, JavaScript, Go, Rust, C# and Swift: the code left after removing
-    comments must be the same line for line (indentation and blank lines aside).
+    comments must be the same line for line (indentation, blank lines and the width of the space
+    between two tokens aside). A comment counts as the space it is to the compiler.
   * Python: the syntax trees must match once module, class and function docstrings are removed.
   * Every language: tool directives written as comments (//go:build, @ts-ignore, eslint-disable,
     # noqa, # type: ignore, /// <reference>, ...) must not change or move to other code, since they
     are code to a tool.
-  * A file's mode must not change, and where the lexer can't tell a string from a comment the file
-    fails with "check it by eye".
+  * A file's mode must not change, and where the lexer can't tell a string from a comment, or what a
+    comment's removal leaves is not certain, the file fails with "check it by eye". That covers every
+    character that ends a line, and so a comment, in some languages only.
   * A new file passes only as a package doc file (package-info.java, doc.go) holding comments
     and its package clause. A renamed, deleted or unsupported file fails.
 Prints one FAIL line per problem, then a summary line. Exit 0 on PASS, 1 on FAIL, 2 on bad usage or when git fails or times out.
@@ -68,6 +70,21 @@ _TEXT_END = re.compile(r"[{}<>]")
 _GENERIC = re.compile(r"<\s*(?:const\s+)?[\w$]+\s*(?:[,=]|extends\b(?!\s*[=>/]))")  # "<T,>(x: T) => x" in .tsx
 # In Shift-JIS, GBK or Big5 the second byte of a letter can look like one of these.
 _HALF_LETTER = re.compile(r"[\udc80-\udcff][\\`{}]")
+# Characters besides the line feed that end a line, and so a "//" comment, in some of the languages. It is not
+# the same set in each, so one outside a literal, or a lone carriage return anywhere, is unsure in all of them.
+_LINE_END = re.compile(r"[\v\f\x1c-\x1e\x85\u2028\u2029]")
+# A carriage return left after "\r\n" was read as "\n" (C# keeps it), and the characters that stand for protected
+# white space and removed comments below.
+_NEVER = {False: re.compile(r"[\r\x00-\x04]"), True: re.compile(r"\r(?!\n)|[\x00-\x04]")}
+# Java reads these escapes before it looks for comments and strings.
+_JAVA_ESCAPE = re.compile(r"(?<!\\)(?:\\\\)*\\u+([0-9a-fA-F]{4})")
+_JAVA_ACTIVE = frozenset("\n\r*/\"'\\")
+_INTERPRETER = re.compile(r"#!(?!\s*\[)[^\n]*")  # the first line of a script is no code; "#![...]" is, in Rust
+_CSHARP_SKIP = re.compile(r"^[ \t]*#[ \t]*(?:if|elif|else|endif)\b", re.M)
+_HTML_COMMENT = re.compile(r"<!--|(?:\A|\n)[ \t]*-->")  # a comment up to the end of the line in a JavaScript script
+_JSX_SPACE = re.compile(r"(?<=\S)(?:[ \t]{2,}|\t)(?=\S)")
+_OPERATOR = frozenset("!#%&*+-./:<=>?@\\^|~")
+_REMOVED = re.compile("(?<![ \t])[ \t]*\x04[ \t\x04]*")
 MAX_REGEX = 2000  # characters; a bound keeps the check linear
 MAX_NESTING = 40  # strings inside interpolations inside strings
 # These reach a line further down, where a new comment would push the code out of reach.
@@ -87,10 +104,27 @@ DIRECTIVE = re.compile(
 GIT_TIMEOUT_S = 120  # per git call; in a partial clone `git show` can fetch over the network
 
 
+def _git(repo, *args):
+    """Run git in repo and return the bytes of its stdout; raise CalledProcessError on failure or TimeoutExpired."""
+    try:
+        return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, timeout=GIT_TIMEOUT_S).stdout
+    except subprocess.CalledProcessError as e:
+        e.stderr = e.stderr.decode("utf-8", "surrogateescape")
+        raise
+
+
 def git(repo, *args):
-    """Run git in repo and return its stdout; raise CalledProcessError on failure or TimeoutExpired."""
-    return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True,
-                          text=True, encoding="utf-8", errors="surrogateescape", timeout=GIT_TIMEOUT_S).stdout
+    """_git() as text."""
+    return _git(repo, *args).decode("utf-8", "surrogateescape")
+
+
+def _text(data, path):
+    """The text of a source file with "\\r\\n" read as a line feed, as its compiler does. C# keeps it in a string
+    that spans lines, so there it stays, and any other carriage return is left for the lexer to judge."""
+    text = data.decode("utf-8", "surrogateescape")
+    if kind(path) == "python":
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+    return text if path.lower().endswith(".cs") else text.replace("\r\n", "\n")
 
 
 def changed_files(repo, start):
@@ -152,8 +186,27 @@ class _Lexer:
         self.text, self.language = text, _LANGUAGE.get(ext, "java")
         # Without JSX, "<" can't start a value in JavaScript; in plain TypeScript it starts a type.
         self.tokens = _TOKENS["jsx" if ext in JS - {".ts", ".mts", ".cts"} else self.language]
-        if (m := _HALF_LETTER.search(text)):
+        if (m := _HALF_LETTER.search(text) or _NEVER[self.language == "csharp"].search(text)):
             raise _Unsure(m.start())
+        for m in _JAVA_ESCAPE.finditer(text) if self.language == "java" else ():
+            if chr(int(m[1], 16)) in _JAVA_ACTIVE:
+                raise _Unsure(m.start())
+
+    def spans(self):
+        """code() for the whole text. Raises _Unsure where the compiler may end a comment elsewhere or not see it."""
+        text, language = self.text, self.language
+        first = _INTERPRETER.match(text)
+        found, pos, after_comment = self.code(first.end() if first else 0)[0], 0, True
+        for is_comment, start, end in [*found, (True, len(text), len(text))]:
+            if (m := _LINE_END.search(text, pos, end if is_comment else start)):
+                raise _Unsure(m.start())
+            for m in _HTML_COMMENT.finditer(text[pos:start]) if language == "js" else ():
+                if m.start() or after_comment or m.group() == "<!--":
+                    raise _Unsure(pos + m.start())
+            if language == "csharp" and (m := _CSHARP_SKIP.search(text, start, end)):
+                raise _Unsure(m.start())             # one build may skip where it starts, and another where it ends
+            pos, after_comment = end, is_comment
+        return found
 
     def code(self, pos=0, close=None, depth=0):
         """Return ([(is a comment, start, end)], end) for the code from pos to the bracket `close` that
@@ -292,11 +345,17 @@ class _Lexer:
             if opened <= 0:
                 return found, pos
             while (m := _TEXT_END.search(text, pos)) and m.group() == "{":
+                found += self._spaces(pos, m.start())
                 inside, pos = self.code(m.end(), "}", depth + 1)
                 found += inside
             if not m or m.group() != "<":            # JSX text can't hold "}" or ">"
                 raise _Unsure(m.start() if m else start)
+            found += self._spaces(pos, m.start())
             pos = m.start()
+
+    def _spaces(self, pos, end):
+        """The white space inside a line of JSX text, which is part of the text; line breaks and indentation are not."""
+        return [(False, *m.span()) for m in _JSX_SPACE.finditer(self.text, pos, end + 1)]
 
     def _string_end(self, start, token, depth):
         """The end of the string or character literal at start, or None when it never ends."""
@@ -349,27 +408,43 @@ def split_c_like(text, path):
     """Return (code lines as (line number, normalised text), directive comments as (text, position)) of
     a C-like file.
 
-    Literals are kept verbatim (their whitespace protected from normalisation); comments are
-    dropped but keep their line breaks, so line numbers still match the file. Raises _Unsure where a
-    string can't be told from a comment.
+    Literals are kept verbatim (their whitespace protected from normalisation), and so is any white space
+    but the space and the tab. A comment is dropped but keeps its line breaks, so line numbers still match
+    the file, and leaves a space where its neighbours could join. Raises _Unsure where a string can't be
+    told from a comment.
     """
     directives, pieces, pos, seen, line = [], [], 0, 0, 0
-    for is_comment, start, end in _Lexer(text, path).code()[0]:
+    for is_comment, start, end in _Lexer(text, path).spans():
         token = text[start:end]
         first = line + text.count("\n", pos, start)
         line = first + token.count("\n")
-        pieces += [text[pos:start], "\n" * (line - first) if is_comment else  # a blank line in a string is kept too
-                   token.replace(" ", "\x01").replace("\t", "\x02").replace("\n", "\x03\n")]
-        seen += sum(map(_size, pieces[-2:]))
+        kept = "" if is_comment else token.replace(" ", "\x01").replace("\t", "\x02").replace("\n", "\x03\n")
+        pieces += [text[pos:start], kept or "\x04" + "\n" * (line - first)]  # a blank line in a string is kept too
+        seen += _size(text[pos:start]) + _size(kept)
         if is_comment and DIRECTIVE.search(token):
             directives.append((" ".join(token.split()), seen, first, line))
         pos = end
     pieces.append(text[pos:])
-    code = "".join(pieces).split("\n")
+    code = _REMOVED.sub(_space_left, "".join(pieces)).split("\n")
     above = [*itertools.accumulate(map(_size, code), initial=0), 0]  # how much code stands above each line
-    return [(n, " ".join(line.split())) for n, line in enumerate(code, 1) if line.strip()], \
+    return [(n, line) for n, raw in enumerate(code, 1) if (line := re.sub("[ \t]+", " ", raw).strip(" \r"))], \
         [(token, _position(token, seen, seen > above[first], seen < above[last + 1], above[last + 1] < above[last + 2]))
          for token, seen, first, last in directives]
+
+
+def _space_left(removed):
+    """What to leave for removed comments and the white space around them: a space, unless a line break or a
+    bracket, comma or semicolon keeps their neighbours apart anyway. Where nothing but the comment stood
+    between a token and an operator the space stays, since it can matter there (Swift)."""
+    code = removed.string
+    before, after = code[removed.start() - 1:removed.start()], code[removed.end():removed.end() + 1]
+    if before in ("", "\n", "(", "[") or after in ("", "\n", ")", "]", ",", ";"):
+        return ""
+    if removed.group().strip("\x04"):
+        return " "
+    if before in "{,;" or after == "}":
+        return ""
+    return "" if before in ")]}" and after not in _OPERATOR or after in "([{" and before not in _OPERATOR else " "
 
 
 def _size(code):
@@ -465,7 +540,9 @@ def compare(path, old, new):
     old_lines = [t for _, t in old_code]
     for i, (n, line) in enumerate(new_code):
         if i >= len(old_lines) or old_lines[i] != line:
-            problems.append(f"line {n}: code changed: {_shown(line)}")
+            spaced = i < len(old_lines) and old_lines[i].replace(" ", "") == line.replace(" ", "")
+            problems.append(f"line {n}: a space came or went, which can join or split tokens; check it by eye: "
+                            f"{_shown(line)}" if spaced else f"line {n}: code changed: {_shown(line)}")
             break
     else:
         if len(old_lines) > len(new_code):
@@ -502,12 +579,12 @@ def check(repo, start):
         elif not kind(path) and os.path.basename(path) not in PACKAGE_DOC:
             failures.append(f"{path}: not a supported source file")
         else:
-            with open(os.path.join(repo, path), encoding="utf-8", errors="surrogateescape") as f:
-                new = f.read().replace("\r\n", "\n")
+            with open(os.path.join(repo, path), "rb") as f:
+                new = _text(f.read(), path)
             if status == "A":
                 problems = check_new(path, new)
             else:
-                old = git(repo, "show", f"{start}:{path}").replace("\r\n", "\n")
+                old = _text(_git(repo, "show", f"{start}:{path}"), path)
                 problems = compare(path, old, new)
             failures.extend(f"{path}: {p}" for p in problems)
     return len(changes), failures, others

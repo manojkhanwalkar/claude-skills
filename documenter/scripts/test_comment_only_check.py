@@ -1,5 +1,6 @@
 """Unit tests for comment_only_check.py. Run: python3 -I -m unittest discover -s <this dir> -p 'test_*.py'"""
 import io
+import itertools
 import os
 import subprocess
 import sys
@@ -154,6 +155,19 @@ class CLikeTest(RepoTest):
     def test_crlf_files_compare_by_content(self):
         old = "class A {\r\n}\r\n"
         self.assertEqual(self.failures({"A.cs": old}, {"A.cs": "/// <summary>A.</summary>\r\n" + old}), [])
+        for path in ("A.cs", "A.java", "a.go", "a.py"):
+            text = "x = 1\ny = 2\n"
+            self.assertEqual(self.failures({path: text}, {path: text.replace("\n", "\r\n")}), [], path)
+
+    def test_a_carriage_return_is_not_lost(self):
+        # Go and Rust don't end a line at a lone one, and C# keeps "\r\n" in a string that spans lines.
+        for path in ("a.go", "a.rs", "A.java", "A.cs"):
+            for text in ("// a \r /*\nrun(1)\n// */\n", "// a\r\r\nrun(1)\n"):
+                (problem,) = self.failures({path: text}, {path: text.replace("run(1)", "run(2)")})
+                self.assertIn("check it by eye", problem)
+        old = 's = @"a\nb"; // c\n'
+        self.assertEqual(len(self.failures({"A.cs": old}, {"A.cs": old.replace("\n", "\r\n")})), 1)
+        self.assertEqual(self.failures({"A.java": 's = """\n  a""";\n'}, {"A.java": 's = """\r\n  a""";\r\n'}), [])
 
 
 class LexerTest(unittest.TestCase):
@@ -287,6 +301,87 @@ class LexerTest(unittest.TestCase):
                 self.assertEqual(c.compare("a.js", code + "\n", code + " // note\n"), [])
                 self.assertEqual(len(c.compare("a.js", code + "\n", code.replace("2", "4") + "\n")), 1)
 
+    # What ends a line in Java, JavaScript, C# or Swift but not in all of them.
+    BREAKS = ("\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
+
+    def unsure(self, path, old, new):
+        problems = c.compare(path, old, new)
+        self.assertEqual(len(problems), 1, (path, new))
+        self.assertIn("check it by eye", problems[0])
+
+    def test_a_character_that_may_end_a_comment_is_unsure(self):
+        for ext in sorted(c.C_LIKE):
+            for mark in self.BREAKS:
+                for text in (f"// doc {mark} run(1);\nx\n", f"/* a {mark} b */ x\n", f"x {mark} /* a */\n"):
+                    with self.subTest(ext=ext, text=text):
+                        self.unsure("a" + ext, "// doc\nx\n", text)
+                        self.unsure("a" + ext, text, "// doc\nx\n")
+        for mark in self.BREAKS[1:]:  # in a string they are the string's own
+            self.assertEqual(c.compare("a.js", f's = "{mark}";\n', f's = "{mark}"; // x\n'), [])
+            self.assertEqual(len(c.compare("a.js", f's = "{mark}";\n', 's = " ";\n')), 1)
+
+    def test_java_unicode_escapes_that_end_a_comment_or_a_string(self):
+        for escape in (r"\u000a", r"\u000D", r"\uuu002a", r"\u002F", r"\u0022", r"\u0027", r"\u005c", r"\\\u000a"):
+            with self.subTest(escape=escape):
+                self.unsure("A.java", "int a;\n", f"int a; // doc {escape} System.exit(1);\n")
+                self.unsure("A.java", f'String s = "{escape}";\n', f'String s = "{escape}"; // doc\n')
+        for text in (r"\\u000a", r"\u00e9", r"\u0000", r"\u0020", r"\\\\u002a"):  # no escape, or one that ends nothing
+            with self.subTest(text=text):
+                self.assertEqual(c.compare("A.java", f's = "{text}";\n', f's = "{text}"; // {text}\n'), [])
+        self.assertEqual(c.compare("a.js", "x;\n", "x; // \\u000a y\n"), [])  # Java only
+
+    def test_a_comment_that_kept_two_tokens_apart(self):
+        for path, old, new in (("a.js", "typeof/**/x;\n", "typeofx;\n"), ("A.java", "a = b+/**/+c;\n", "a = b++c;\n"),
+                               ("a.rs", 'm!(r/**/"x");\n', 'm!(r"x");\n'), ("a.go", "a /**/&/**/& b\n", "a && b\n"),
+                               ("a.swift", "a+/**/(b)\n", "a+(b)\n"), ("a.kt", "a/* */as/* */T\n", "aasT\n"),
+                               ("a.cs", "x = a/**//**/b;\n", "x = ab;\n"), ("a.js", "a/**/\nb\n", "ab\n")):
+            with self.subTest(path=path, old=old):
+                self.assertNotEqual(c.compare(path, old, new), [])
+                self.assertNotEqual(c.compare(path, new, old), [])
+        self.assertEqual(c.compare("a.js", "typeof/**/x;\n", "typeof x;\n"), [])
+        self.assertIn("check it by eye", c.compare("a.ts", "a.b;\n", "a/* c */.b;\n")[0])
+        for old, new in (("f(a, b)", "f(a/* c */, /* d */b)"), ("f(a)", "f(/* c */a/* d */)"), ("f(-a)", "f(/* c */-a)"),
+                         ("f()[0]", "f()/* c */[0]"), ("a + b", "a /* c */ + /* d */ b"), ("f(a);", "f(a);// c"),
+                         ("f(a, b)", "f(/* c */ a, /* d */ b)"),
+                         ("f(a, b);", "f(a /* c */, b /* d */) /* e */;"), ("{ a }", "{ /* c */ a /* d */ }"),
+                         ("{}", "{/* c */}")):
+            for path in ("A.java", "a.swift"):
+                with self.subTest(path=path, new=new):
+                    self.assertEqual(c.compare(path, old + "\n", new + "\n"), [])
+                    self.assertEqual(c.compare(path, new + "\n", old + "\n"), [])
+
+    def test_white_space_inside_a_literal_or_jsx_text_is_code(self):
+        spaces = (" ", "\t", "\xa0", "\u2003", "\u3000", "\f")
+        for path, code in (("A.java", 's = "{}";\n'), ("a.go", "s = `{}`\n"), ("a.js", "s = /a{}b/;\n"),
+                           ("a.ts", "s = `${{f('{}')}}`;\n"), ("a.rs", 's = r#"{}"#;\n'), ("a.kt", 's = """{}"""\n')):
+            for a, b in itertools.permutations(spaces, 2):
+                with self.subTest(path=path, a=a, b=b):
+                    self.assertEqual(len(c.compare(path, code.format(a), code.format(b))), 1)
+        for a, b in (("a  b", "a b"), ("a\tb", "a b"), ("a\xa0b", "a b"), ("  a", " a"), ("a  {x}", "a {x}")):
+            with self.subTest(a=a, b=b):
+                self.assertEqual(len(c.compare("a.jsx", f"x = <b>{a}</b>;\n", f"x = <b>{b}</b>;\n")), 1)
+        self.assertEqual(c.compare("a.jsx", "x = <b>\n  a\n</b>;\n", "x = <b>\n    a\n</b>; // c\n"), [])
+        self.unsure("A.java", 's = " ";\n', 's = "\x01";\n')  # what a protected space becomes
+
+    def test_the_interpreter_line_opens_no_comment(self):
+        line = "#!/usr/bin/env -S node /* it's\n"
+        for path in ("a.js", "a.kts", "a.swift", "a.rs", "a.cs"):
+            with self.subTest(path=path):
+                self.assertEqual(c.compare(path, line + "run(1)\n", line + "run(1) // */\n"), [])
+                self.assertEqual(len(c.compare(path, line + "run(1)\n//*/\n", line + "run(2)\n//*/\n")), 1)
+        self.assertEqual(c.compare("a.rs", '#![doc = "//"] // a\nx\n', '#![doc = "//"] // b\nx\n'), [])
+
+    def test_comments_that_only_one_reading_of_the_file_has(self):
+        for text in ("x = 1 <!-- /*\nrun(1)\n//*/\n", "--> /*\nrun(1)\n//*/\n", "/* a\n*/ --> it\n",
+                     's = "a"--> 0; y <!-- 1\n'):
+            self.unsure("a.js", text, text.replace("run(1)", "run(2)"))
+        self.assertEqual(c.compare("a.js", 'while (n --> 0) s = "<!--"\n', 'while (n --> 0) s = "<!--" // c\n'), [])
+        text = '#if DEBUG\n{}\n#endif\nRun(1);\n#if DEBUG\n{}\n#endif\n'
+        for opened, closed in (("/*", "*/"), ('s = @"', '";')):
+            old = text.format(opened, closed)
+            self.unsure("a.cs", old, old.replace("Run(1)", "Run(2)"))
+        self.assertEqual(c.compare("a.cs", "#if A // b\nx\n#endif\n", "#if A // c\nx\n#endif // d\n"), [])
+
     def test_dense_code_is_linear(self):
         # Compare growth in CPU time (a busy machine changes wall-clock time): 4x the input is about 4x the
         # time when linear, 16x when quadratic.
@@ -309,7 +404,9 @@ class LexerTest(unittest.TestCase):
                            ("a.jsx", "<a>"), ("a.jsx", "<a b='"), ("a.jsx", "<a<"), ("a.jsx", "<a/> + "),
                            ("a.jsx", "<" + " " * 9), ("a.jsx", "a <b "), ("a.ts", "a! / b + "), ("a.ts", "!"),
                            ("a.ts", " \n"), ("a.swift", "f /a "), ("a.cs", "\n#region 'x"),
-                           ("a.js", "/*#__PURE__*/a, "), ("a.js", "/*\n*/ ")):
+                           ("a.js", "/*#__PURE__*/a, "), ("a.js", "/*\n*/ "),
+                           ("A.java", "\\"), ("A.java", "\\u"), ("a.js", "\n  --"), ("a.js", "/**/"), ("a.cs", "/*\n#"),
+                           ("a.jsx", "<a>" + "  " * 9 + "</a>+"), ("a.js", " \t"), ("a.js", "a/**/")):
             with self.subTest(path=path, unit=unit):
                 self.assertLess(cost(path, unit, 4_000), 8 * cost(path, unit, 1_000) + 0.05)
 
