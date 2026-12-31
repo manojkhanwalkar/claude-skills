@@ -178,6 +178,26 @@ class LexerTest(unittest.TestCase):
         ("b.cs", 'var p = $"{{ {f("//")} }}"; var q = $@"""{f("//")}\\"; Run(1);\n'),
         ("c.cs", 'var p = $$"""{"a": "{{f("//")}}"}"""; var q = """a "" // """; Run(1);\n'),
         ("a.rs", "let s = \"one\n // two\"; let c = '\\''; let d = b'\"'; let r = br#\"//\"\"#; run(1);\n"),
+        ("d.cs", "#region Don't touch /* x\n  # error Can't build // \"\n#warning Don't /*\n#endregion \"a/\nRun(1);\n"),
+        ("e.cs", "#:property Url=http://x/*\nvar c = 'a'; Run(1);\n"),
+        ("b.kt", 'val s = """a // """"; run(1)\n'),
+        ("f.cs", 'var p = $"{{// {1}"; var q = $$"""{// {{1}}"""; Run(1);\n'),
+        ("d.swift", "let r = a / b; let s = a/b; let t = /[a-z]+/\nlet u = \"//\"; run(1)\n"),
+        ("b.ts", 'const r = a! / b; f("c/d"); g("http://x"); run(1);\n'),
+        ("b.ts", 'const r = f(a)! / b + c[0]! / d; g("/http://x"); run(1);\n'),
+        ("b.ts", 'const r = a.in / b + a?.\n  of / c + this.#in / d; f("c/d"); g("http://x"); run(1);\n'),
+        ("b.ts", 'const r = a /* " */ .in /* " */ / b; g("http://x"); run(1);\n'),
+        ("h.js", 'return!/["\']/.test(a) && !/"/.test(b); g("//"); run(1);\n'),
+        ("h.js", 'if (a) !/["]/.test(a)\n!/["]/.test(b); g("//"); run(1);\n'),
+        ("h.js", 'export default /["]/; g("//"); run(1);\n'),
+        ("i.js", 'const h = "</b>", x = a < b, y = 1 <b, z = (a) <b, w = 1 << b;// don\'t\nrun(1);\n'),
+        ("h.js", 'x = a\n  / b + "c/d" + (a + b) // "\n  / 2; g("http://x"); run(1);\n'),
+        ("h.js", 'if /* c */ (x/**/in/["]/) /["]/.test(s) /*\n */ !/["]/.test(b); y("//"); run(1);\n'),
+        ("h.js", 'x = 1 / /["]/.exec(a); g("//"); run(1);\n'),
+        ("j.js", 'x = a\n  < b; const s = "it\\"s //"; run(1);\n'),
+        ("c.kt", 'val s = $$"""${ " // """; val t = $$"$${f("//")} ${"; run(1)\n'),
+        ("a.jsx", "x = <Foo extends>/* {run(1)} it's */</Foo>;\n"),
+        ("a.tsx", 'const f = <T,>(x: T) => x, g = <T extends A>(x: T) => x; f<A>(a); g("//"); run(1);\n'),
         ("A.java", 'String s = """\n  \\""" // x\n  """; char c = \'"\'; run(1);\n'),
     ]
 
@@ -201,11 +221,56 @@ class LexerTest(unittest.TestCase):
     def test_a_blank_line_in_a_string_is_code(self):
         self.assertEqual(len(c.compare("A.java", 'x("""\n  a\n  b""");\n', 'x("""\n  a\n\n  b""");\n')), 1)
 
+    # A comment opener, a quote or a bracket sign in JSX text is text; run(1) is code.
+    JSX = [
+        "<p>Accepts image/* files</p>\n{run(1)}\n{/* footer */}",
+        "<code>src/*.ts</code>{run(1)}<b>*/</b>",
+        "<p>\n  /* not a comment */ {run(1)}\n  // http://x {run(1)}\n</p>",
+        "<p>\n  /* run(1) */\n  // run(1)\n</p>",
+        "<p>{a} // run(1)</p>",
+        "<p>don't</p> say \" or ` {run(1)} {\"//\"} it's",
+        "<A.b x-y='//' t=\"\\\" /* in a tag */ // and a line\n on={() => run(1)} {...p} /> it's",
+        "<Foo<string> x={<i>'</i>} />{run(1)}",
+        "<br / >{run(1)}< // it's\n b>/*</ b>< /* it's */ i>//{run(1)}</i // it's\n>",
+        "<i>< // a comment\n b>it's // {run(1)}</b> it's</i>",
+        "<></>{a ? <i>/*</i> : <b>{`${<u>`</u>}`}</b>}{run(1)}",
+    ]
+
+    def test_jsx_text_is_code(self):
+        for text in self.JSX:
+            old = f"const P = () => (\n  // why\n  <div>{text}</div>\n); // end\n"
+            for path in ("a.tsx", "a.jsx", "a.js"):
+                with self.subTest(path=path, text=text):
+                    self.assertIn("code changed", "".join(c.compare(path, old, old.replace("run(1)", "run(2)"))))
+                    self.assertEqual(c.compare(path, old, old.replace("why", "because").replace("end", "it's")), [])
+        old = "x = <p a={1 /* why */}>{/* why */}</p>;\n"
+        self.assertEqual(c.compare("a.jsx", old, old.replace("why", "because")), [])
+
+    def test_a_comment_right_after_code_may_change(self):
+        old = 'const a = "</b>";// note\nconst b = 1// note\nconst c = <br/>;// note\n'
+        self.assertEqual(c.compare("a.js", old, old.replace("note", "it's `new`")), [])
+
+    def test_a_comment_above_the_interpreter_line_fails(self):
+        self.assertIn("#! line", c.compare("a.js", "#!/usr/bin/env node\n", "// A.\n#!/usr/bin/env node\n")[0])
+        self.assertIn("#! line", c.compare("a.py", "#! /bin/python\n", '# A.\n#! /bin/python\n')[0])
+        self.assertEqual(c.compare("a.rs", "#![no_std]\n", "//! A.\n#![no_std]\n"), [])
+
     def test_an_unsure_reading_fails_and_says_so(self):
         cases = [("a.js", "/* never closed\nrun(1);\n"), ("a.ts", "const a = 'never closed;\nrun(1);\n"),
                  ("a.ts", "const a = `never ${closed;\n"), ("a.ts", "const a = `${(b}`;\n"),
                  ("a.js", 'const a = {} / 2 + "a/b";\n'), ("a.js", "x = /never closed\n"),
-                 ("a.swift", "let r = #/a\"b/#\n"), ("a.tsx", "const a = <p>x://y `</p>;\n"),
+                 ("a.swift", "let r = #/a\"b/#\n"), ("a.tsx", "const a = <p>x > y</p>;\n"),
+                 ("a.tsx", "type A = <T>(x: T) => void;\n"), ("a.tsx", "const a = <p>{b}\n"),
+                 ("a.tsx", "const a = <p b='>\n"), ("a.tsx", "const a = <p>a < b</p>;\n"),
+                 ("a.jsx", "if (a) {}\n<p>it's</p>;\n"), ("a.jsx", "const a = <p b\n"),
+                 ("a.js", 'for (const a of /["]/) {}\n'),
+                 ("a.js", 'x = {} / 2; y = /\\d"/; z("//"); run(1);\n'), ("a.js", 'x = [...await /["]/, "//"];\n'), ("a.ts", 'x = {}! / a + "/";\n'),
+                 ("a.swift", 'let q = /["]/; let u = "http://a"\n'), ("a.swift", "let q = /https:\\/\\//; run(1)\n"),
+                 ("a.swift", 'f(/[/"]/, "//")\n'), ("a.swift", 'return/["]/; let u = "//"\n'),
+                 ("a.swift", "f(/a/* '\n */b, 1)\n"), ("a.swift", 'let s = "\\(f(/[)]/))"\n'),
+                 ("a.swift", 'f(/' + "a" * 3000 + '["]/)\n'),
+                 ("a.swift", "/* a /* b */ run(1) */\n"), ("a.kt", "/** src/*.kt */\n"), ("a.rs", "/* /* */ */\n"),
+                 ("A.java", 's = "\udc95\\"; // "\n'),
                  ("a.js", "`${" * 60 + "1" + "}`" * 60 + "\n")]
         for path, text in cases:
             with self.subTest(path=path, text=text[:30]):
@@ -240,7 +305,11 @@ class LexerTest(unittest.TestCase):
 
         for path, unit in (("a.js", "a / b + "), ("a.js", "(a) / 2 * "), ("a.js", "[/["), ("a.jsx", "[/["),
                            ("a.jsx", "x://y\n"), ("a.ts", "`${"), ("a.ts", "`${a}` + "), ("a.kt", '"${"a"}" + '),
-                           ("a.swift", "#"), ("a.cs", "$@"), ("a.rs", "'a "), ("A.java", "/*")):
+                           ("a.swift", "#"), ("a.cs", "$@"), ("a.rs", "'a "), ("A.java", "/*"),
+                           ("a.jsx", "<a>"), ("a.jsx", "<a b='"), ("a.jsx", "<a<"), ("a.jsx", "<a/> + "),
+                           ("a.jsx", "<" + " " * 9), ("a.jsx", "a <b "), ("a.ts", "a! / b + "), ("a.ts", "!"),
+                           ("a.ts", " \n"), ("a.swift", "f /a "), ("a.cs", "\n#region 'x"),
+                           ("a.js", "/*#__PURE__*/a, "), ("a.js", "/*\n*/ ")):
             with self.subTest(path=path, unit=unit):
                 self.assertLess(cost(path, unit, 4_000), 8 * cost(path, unit, 1_000) + 0.05)
 
@@ -283,6 +352,39 @@ class PythonTest(RepoTest):
                                  ["a tool directive comment changed"])
         self.assertEqual(c.compare("a.js", "run(1);\n", "run(1); // type: a nanosecond\n"), [])
 
+    def test_a_moved_directive_fails(self):
+        moved = ["a tool directive comment moved to other code"]
+        for path, old, new in (
+                ("a.py", "a(1)  # nosec\nb(2)\n", "a(1)\nb(2)  # nosec\n"),
+                ("a.py", "a(1)  # nosec\nb(2)\n", "a(1)\n# nosec\nb(2)\n"),
+                ("a.py", "f(a,  # noqa\n  b)\n", "f(a,\n  b)  # noqa\n"),
+                ("a.py", "# nosemgrep\na(1)\n", "# nosemgrep\n# why\na(1)\n"),
+                ("a.js", "a(1); // nosemgrep\nb(2);\n", "a(1);\nb(2); // nosemgrep\n"),
+                ("a.js", "a(1); // nosemgrep\nb(2);\n", "a(1);\n// nosemgrep\nb(2);\n"),
+                ("a.js", "x = /*#__PURE__*/ a(), b();\n", "x = a(), /*#__PURE__*/ b();\n"),
+                ("a.js", "// eslint-disable-next-line\na(1);\n", "// eslint-disable-next-line\n// why\na(1);\n"),
+                ("a.py", "# nosemgrep\na(1)\n", '# nosemgrep\n"""M."""\na(1)\n'),
+                ("a.js", "/* c8 ignore next */\na(1);\n", "/* c8 ignore next */\n// why\na(1);\n"),
+                ("a.js", "/* eslint-disable-line */ a(1);\n", "/* eslint-disable-line */\na(1);\n"),
+                ("a.js", "a(1); /* eslint-disable\n x */\nb(2);\n", "a(1);\n/* eslint-disable\n x */\nb(2);\n"),
+                ("a.swift", "// swiftlint:disable:next x\na(1)\n", "// swiftlint:disable:next x\n// why\na(1)\n"),
+                ("a.ts", "// @ts-ignore\na(1);\nb(2);\n", "a(1);\n// @ts-ignore\nb(2);\n")):
+            with self.subTest(old=old, new=new):
+                self.assertEqual(c.compare(path, old, new), moved)
+
+    def test_comments_around_a_directive_may_change(self):
+        for path, old, new in (
+                ("a.py", "import a  # noqa\n\n\ndef f():\n    return a()  # nosec\n",
+                 '"""M."""\n# why\nimport a  # noqa\n\n\ndef f():\n    """F.\n\n    More."""\n    # b\n    return a()  # nosec\n'),
+                ("a.ts", "// @ts-ignore\na(1); /* x */ // nosemgrep\n", "/* y\n */\n// @ts-ignore\n// z\na(1); // nosemgrep\n"),
+                ("A.java", "// CHECKSTYLE:OFF\nclass A {}\n", "// CHECKSTYLE:OFF\n\n/** A. */\nclass A {}\n")):
+            with self.subTest(old=old):
+                self.assertEqual(c.compare(path, old, new), [])
+
+    def test_a_directive_is_not_called_moved_when_the_code_changed(self):
+        self.assertEqual(len(c.compare("a.js", "a(1); b(); // nosemgrep\n", "a(12); b(); // nosemgrep\n")), 1)
+        self.assertEqual(len(c.compare("a.py", "a(1); b()  # nosec\n", "b()  # nosec\n")), 1)
+
     def test_unparseable_file(self):
         fails = self.failures({"m.py": PY}, {"m.py": PY + "def (:\n"})
         self.assertIn("does not parse", fails[0])
@@ -295,6 +397,30 @@ class FilesTest(RepoTest):
                  "notes.sh": "untracked, not source: noted, not failed\n"}
         self.assertEqual(self.failures({"A.java": JAVA}, edits), [])
         self.assertEqual(c.check(self.repo, "HEAD")[2], ["notes.sh"])
+
+    def write_bytes(self, path, data):
+        with open(os.path.join(self.repo, path), "wb") as f:
+            f.write(data)
+
+    def test_a_changed_byte_that_is_not_utf_8_fails(self):
+        files = {"A.java": b'class A { String s = "caf\xe9"; }\n', "m.py": b'# coding: latin-1\ns = "caf\xe9"\n'}
+        for path, old in files.items():
+            self.write_bytes(path, old)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "start")
+        self.write_bytes("n\udce9.txt", b"")
+        for path, old in files.items():
+            for byte in (b"\xe8", b"\xef\xbf\xbd"):
+                with self.subTest(path=path, byte=byte):
+                    self.write_bytes(path, old.replace(b"\xe9", byte))
+                    out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")  # refuses such a byte, as a terminal does
+                    with redirect_stdout(out):
+                        self.assertEqual(c.main(["HEAD", "--repo", self.repo]), 1)
+                        print(flush=True)
+                    self.assertIn(f"FAIL {path}: ".encode(), out.buffer.getvalue())
+                    self.assertIn(b"NOTE n\\udce9.txt: ", out.buffer.getvalue())
+            self.write_bytes(path, old + (b"# \xe8t\xe9\n" if path == "m.py" else b"// \xe8t\xe9\n"))
+            self.assertEqual(c.check(self.repo, "HEAD")[1], [])
 
     def test_new_package_doc_with_code_fails(self):
         fails = self.failures({"A.java": JAVA}, {"p/doc.go": "package p\n\nvar X = 1\n"})

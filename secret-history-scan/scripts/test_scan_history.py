@@ -256,6 +256,21 @@ class ScanHistoryTest(unittest.TestCase):
                 git(self.repo, "config", "--unset", name)
         self.assertFalse(ran.exists())
 
+    def test_a_scan_started_in_a_subfolder_reads_the_whole_history(self):
+        self.commit("root.env", f"key={FAKE_AWS}\n", "root")
+        self.commit("sub/a.txt", "x\n", "sub")
+        git(self.repo, "config", "diff.relative", "true")
+        code, out, _ = self.run_main(str(self.repo / "sub"))
+        self.assertEqual((code, [f["paths"] for f in json.loads(out)]), (1, [["root.env"]]))
+
+    def test_no_text_conversion_can_run_on_a_shown_file(self):
+        # `git show` converts a blob only on request today, so the flag itself is checked.
+        done = subprocess.CompletedProcess([], 0, "x\n", "")
+        with mock.patch.object(scan_history, "git", return_value=done) as called:
+            scan_history.in_head(self.repo, "a.txt", "x")
+            scan_history.context(self.repo, "HEAD:a.txt:1", 0)
+        self.assertEqual([c.args[1:3] for c in called.call_args_list], [("show", "--no-textconv")] * 2)
+
     def test_hunks_stay_apart_whatever_the_config(self):
         self.commit("a.txt", "1\n2\n3\n4\n5\n", "base")
         git(self.repo, "config", "diff.interHunkContext", "9")
@@ -322,16 +337,28 @@ class ScanHistoryTest(unittest.TestCase):
              "password: Optional[str] = {}", "val secret: String = {}", "let password: String? = {}",
              "const API_KEY: &'static str = {}"]
     ARROWS = ["password := {}", "'password' => {}", ":password => {}"]
+    COMPOUND = ["password += {}", "password ||= {}", "password ??= {}", "password &&= {}", "$password .= {}", "password ?= {}"]
+    DECLARED = ["var password string = {}", "const password string = {}", "password varchar(20) := {}",
+                "char password[] = {}", "char password[MAX_LEN] = {}", 'config["password"] = {}',
+                "$config['db']['password'] = {}"]
     COMPARED = ["if password == {}:", "if (password === {}) {{", "password != {}"]
 
     def test_assignment_forms_of_other_languages(self):
-        for form in self.TYPED + self.ARROWS + self.COMPARED:
+        for form in self.TYPED + self.ARROWS + self.COMPARED + self.COMPOUND + self.DECLARED:
             for quote in "\"'":
                 line = form.format(quote + FAKE_GENERIC + quote)
                 with self.subTest(line=form, quote=quote):
                     self.assertEqual(list(scan_history.find_in_line(line)),
                                      [("generic-secret-assignment", FAKE_GENERIC)])
-        self.assertEqual(len(list(scan_history.find_in_line(f"PASSWORD := {FAKE_GENERIC}"))), 1)
+        for line in (f"PASSWORD := {FAKE_GENERIC}", f"var password string = `{FAKE_GENERIC}`"):
+            self.assertEqual(len(list(scan_history.find_in_line(line))), 1)
+
+    def test_string_forms_of_other_languages(self):
+        for form in ['password = """{}"""', "password = \'\'\'{}\'\'\'", 'password = b"{}"', 'password = @"{}"',
+                     'var password string = """{}"""', 'password: str = """{}"""']:
+            with self.subTest(form=form):
+                self.assertEqual(list(scan_history.find_in_line(form.format(FAKE_GENERIC))),
+                                 [("generic-secret-assignment", FAKE_GENERIC)])
 
     def test_a_yaml_value_is_not_taken_for_a_type(self):
         value = "Zt9qL2vXw8rP4kM7QbTn5s"
@@ -342,16 +369,36 @@ class ScanHistoryTest(unittest.TestCase):
 
     def test_variables_and_words_after_the_new_operators_are_not_secrets(self):
         for line in ["if token == expected_token_value:", "token => setAccessTokenValue", "secret := loadSecretFromVault",
-                     'if (token.kind === "JSXOpeningElement") {']:
+                     'if (token.kind === "JSXOpeningElement") {', "cancellationToken?: CancellationToken): void",
+                     "'password' => 'required|string|min:8',", "'token' => 'services.mail-gun.token'",
+                     'data["token"] = generateBackupKeyFromVault', "token[i] = generateBackupKeyFromVault", 'token += "&redirect_uri=/home"',
+                     '<input password class="btn-primary-xl_quick wide">', "var tokenizer string = " + f'"{FAKE_GENERIC}"']:
             with self.subTest(line=line):
                 self.assertEqual(list(scan_history.find_in_line(line)), [])
 
     def test_mask_line_hides_a_weak_password_in_every_form(self):
-        for form in self.TYPED + self.ARROWS + self.COMPARED:
+        for form in self.TYPED + self.ARROWS + self.COMPARED + self.COMPOUND + self.DECLARED:
             for finding_line in (False, True):
                 with self.subTest(form=form, finding_line=finding_line):
                     masked = scan_history.mask_line(form.format('"letmein"'), finding_line)
                     self.assertNotIn("letmein", masked)
+        for line in ['password = os.environ.get("DB_PASSWORD", "letmein")', 'const password = process.env.PW || "letmein";',
+                     "const password = process.env.PW || `letmein`;", 'password = """letmein"""', 'password = b"letmein"',
+                     'connect("", "letmein", password)', "it's the password \"letmein\"", 'f(password, "let\\"letmein")',
+                     "password: open letmein", "PASSWORD=ab,letmein", "<password>letmein</password>",
+                     "// don't use 'letmein', it's the password", "path('\\', 'letmein', password)",
+                     'x = {"a": "letmein", "password": "b"}', "<password>letmein", "<password><![CDATA[letmein]]></password>", "<b>pw</b> letmein<br>",
+                     'password = "letmein', 'password, x = "a", "letmein"',
+                     'db_pw = "letmein"', 'getenv("SECRET") ?: "letmein"']:
+            for finding_line in (False, True):
+                with self.subTest(line=line, finding_line=finding_line):
+                    self.assertNotIn("letmein", scan_history.mask_line(line, finding_line))
+        self.assertNotIn("abc", scan_history.mask_line('login("", "abc")', True))  # any length on the finding's line
+        self.assertEqual(scan_history.mask_line('label = "" + "service"'), 'label = "" + "service"')
+        for line in ['connect("db", "Letmein")', "connect(`letmein1`)", 'x = f("db", "Letmein', 'it\'s "Letmein"']:
+            with self.subTest(line=line):
+                self.assertNotIn("etmein", scan_history.mask_line(line))
+        self.assertEqual(scan_history.mask_line('  "password": "letmein",'), '  "password": …(9 chars),')
         self.assertIn("password: str = …(9 chars)", scan_history.mask_line('password: str = "letmein"'))
 
     def test_mask_line_hides_url_passwords(self):
@@ -373,10 +420,12 @@ class ScanHistoryTest(unittest.TestCase):
             for _ in range(3):
                 start = time.process_time()
                 scan_history.mask_line(unit * n, True)
+                scan_history.mask_line(unit * n)
                 best = min(best, time.process_time() - start)
             return best
 
-        for unit in ["token: a", "token: a<", "token:a|", "://a:", "://:", "token=", "token?", "token :=", "=", "?:"]:
+        for unit in ["token: a", "token: a<", "token:a|", "://a:", "://:", "token=", "token?", "token :=", "=", "?:",
+                     "token a ", "token[", "token[a", "token['", "\"\\", "`a", "<a>b", "pw '", "token||"]:
             with self.subTest(unit=unit):
                 self.assertLess(cost(unit, 16_000), 8 * cost(unit, 4_000) + 0.05)
 
