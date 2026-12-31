@@ -20,11 +20,16 @@ Usage:
   scan_trackers.py --files-from -      paths from stdin, e.g. git diff --name-only
   scan_trackers.py --json ...
 
+Exit status 2 when a path given on the command line doesn't exist, else 0. Every file that
+could not be scanned (missing, over 2 MB, binary or UTF-16, unreadable) is named on stderr with the
+reason.
+
 Standard library only. Reads files as data; never executes or imports them.
 """
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import os
 import re
@@ -34,12 +39,13 @@ from typing import Iterator, NamedTuple
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 SKIP_DIRS = {
-    ".git", ".hg", ".svn", "node_modules", "target", "build", "dist", "out",
-    ".gradle", ".idea", ".venv", "venv", "__pycache__", ".mypy_cache",
-    ".pytest_cache", ".tox", "coverage", "htmlcov", ".next", "vendor",
+    ".git", ".hg", ".svn", "node_modules", "target", "build", "dist", "out", ".gradle", ".idea",
+    ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", ".tox", ".next", ".nuxt", ".svelte-kit",
+    ".output", "coverage", "htmlcov", "vendor", "storybook-static", ".lighthouseci",
 }
 SCAN_SUFFIXES = (
-    ".html", ".htm", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue", ".svelte",
+    ".html", ".htm", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue", ".svelte", ".astro",
+    ".cshtml", ".razor",
     ".java", ".kt", ".py", ".go", ".rb", ".php", ".cs", ".swift", ".m", ".dart",
     ".jsp", ".ftl", ".erb", ".hbs", ".mustache", ".twig", ".jinja", ".j2",
     ".xml", ".gradle", ".kts", ".json", ".yml", ".yaml", ".properties", ".toml",
@@ -71,7 +77,8 @@ TRACKERS = {
 TRACKER_RES = [(name, re.compile(p, re.IGNORECASE)) for name, p in TRACKERS.items()]
 
 SCRIPT_OPEN = re.compile(r"<script\b", re.IGNORECASE)
-SRC_ATTR = re.compile(r"\bsrc\s*=\s*['\"]((?:https?:)?//[^'\"]+)['\"]", re.IGNORECASE)
+# The quotes are optional, as in minified HTML.
+SRC_ATTR = re.compile(r"\bsrc\s*=\s*['\"]?((?:https?:)?//[^'\"\s>]+)", re.IGNORECASE)
 MAX_TAG_CHARS = 4096
 INTEGRITY = re.compile(r"\bintegrity\s*=", re.IGNORECASE)
 DYNAMIC_SCRIPT = re.compile(r"createElement\(\s*['\"]script['\"]\s*\)|import\(\s*['\"]https?://")
@@ -151,17 +158,17 @@ def scan_line(path: str, lineno: int, line: str) -> Iterator[Hit]:
         yield Hit(path, lineno, "consent-check", m.group(0))
 
 
-def walk(root: str) -> Iterator[str]:
+def walk(root: str, skipped: list) -> Iterator[str]:
     if os.path.isfile(root):
         yield root
         return
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: skipped.append((e.filename, "unreadable folder"))):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for name in filenames:
             yield os.path.join(dirpath, name)
 
 
-def iter_files(roots: list[str]) -> Iterator[str]:
+def iter_files(roots: list[str], skipped: list) -> Iterator[str]:
     """Each file once, even when roots overlap (a file and its directory, or a path listed twice).
 
     Paths are compared after normalisation, not symlink resolution: scan_file skips symlinks,
@@ -169,29 +176,41 @@ def iter_files(roots: list[str]) -> Iterator[str]:
     """
     seen: set[str] = set()
     for root in roots:
-        for path in walk(root):
+        for path in walk(root, skipped):
             key = os.path.normcase(os.path.abspath(path))
             if key not in seen:
                 seen.add(key)
                 yield path
 
 
-def scan_file(path: str) -> Iterator[Hit]:
-    """Leads for one file on disk; nothing for other suffixes, minified scripts, non-regular, oversized or binary files."""
-    if not path.lower().endswith(SCAN_SUFFIXES) or path.lower().endswith(".min.js"):
-        return
+def read_text(path: str) -> tuple[str | None, str]:
+    """A file's text, or None and the reason why the file can't be scanned."""
     try:
         st = os.lstat(path)
         # Regular files only: no symlinks, FIFOs or devices (a FIFO would block forever).
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE_BYTES:
-            return
+        if not stat.S_ISREG(st.st_mode):
+            return None, "not a regular file"
         with open(path, "rb") as fh:
             data = fh.read(MAX_FILE_BYTES + 1)
-    except OSError:
+    except OSError as error:
+        return None, f"unreadable ({error.strerror})"
+    if len(data) > MAX_FILE_BYTES:
+        return None, f"larger than {MAX_FILE_BYTES // 1024 // 1024} MB"
+    if b"\0" in data[:8192] or data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return None, "binary or UTF-16"
+    return data.decode("utf-8", errors="replace"), ""
+
+
+def scan_file(path: str, skipped: list) -> Iterator[Hit]:
+    """Leads for one file on disk; nothing for other suffixes and minified scripts. A file that can't be read
+    as text goes to `skipped` with the reason."""
+    if not path.lower().endswith(SCAN_SUFFIXES) or path.lower().endswith(".min.js"):
         return
-    if len(data) > MAX_FILE_BYTES or b"\0" in data[:8192]:
+    text, reason = read_text(path)
+    if text is None:
+        skipped.append((path, reason))
         return
-    yield from scan_text(path, data.decode("utf-8", errors="replace"))
+    yield from scan_text(path, text)
 
 
 def scan_text(path: str, text: str) -> Iterator[Hit]:
@@ -201,30 +220,64 @@ def scan_text(path: str, text: str) -> Iterator[Hit]:
     yield from sorted(hits, key=lambda h: h.line)
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Scan the paths (or the --files-from list, default the current directory), print each lead and return 0.
+def read_list(name: str) -> list[str]:
+    """The paths in a --files-from list ('-' for stdin), one per line. git prints a path with special
+    or non-ASCII characters in quotes ("caf\\303\\251.html"); that form is decoded."""
+    paths = []
+    with (sys.stdin if name == "-" else open(name, encoding="utf-8", errors="surrogateescape")) as src:
+        for line in src:
+            path = line.strip()
+            if len(path) > 1 and path[0] == path[-1] == '"':
+                path = os.fsdecode(codecs.escape_decode(path[1:-1].encode("utf-8", "surrogateescape"))[0])
+            if path:
+                paths.append(path)
+    return paths
 
-    The lead count goes to stderr. An empty --files-from list scans nothing.
+
+def find_roots(named: list[str], listed: list[str], skipped: list) -> tuple[list[str], int]:
+    """(paths that exist, exit status). A path named on the command line must exist (status 2 when not);
+    a missing one in a list is a file the diff deleted, which is only noted."""
+    for path, reason in [(p, "not found") for p in named] + [(p, "not found (deleted?)") for p in listed]:
+        if not os.path.exists(path):
+            skipped.append((path, reason))
+    return [p for p in named + listed if os.path.exists(p)], 0 if all(map(os.path.exists, named)) else 2
+
+
+def report_skipped(skipped: list) -> None:
+    """Name each path that was not scanned on stderr, so a clean result isn't read as covering it."""
+    for path, reason in skipped:
+        print(f"# not scanned: {path}: {reason}", file=sys.stderr)
+    if skipped:
+        print(f"# {len(skipped)} path(s) not scanned", file=sys.stderr)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Scan the paths (or the --files-from list, default the current directory), print each lead and
+    return the exit status: 0, or 2 when a path given on the command line doesn't exist.
+
+    The lead count and the paths not scanned go to stderr. An empty --files-from list scans nothing.
     """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*")
     ap.add_argument("--files-from", metavar="FILE", help="read paths, one per line ('-' for stdin)")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
-    roots = list(args.paths)
-    if args.files_from:
-        src = sys.stdin if args.files_from == "-" else open(args.files_from, encoding="utf-8")
-        with src:
-            roots += [p.strip() for p in src if p.strip()]
-    if not roots and not args.files_from:
-        roots = ["."]  # an empty --files-from list (a diff with no files) scans nothing, not the whole tree
+    # File names need not be valid UTF-8: read them as they are, and never fail to print one.
+    for stream, errors in ((sys.stdin, "surrogateescape"), (sys.stdout, "backslashreplace")):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors=errors)
+    skipped: list[tuple[str, str]] = []
+    # An empty --files-from list (a diff with no files) scans nothing, not the whole tree.
+    named = args.paths or ([] if args.files_from else ["."])
+    roots, status = find_roots(named, read_list(args.files_from) if args.files_from else [], skipped)
     count = 0
-    for path in iter_files(roots):
-        for hit in scan_file(path):
+    for path in iter_files(roots, skipped):
+        for hit in scan_file(path, skipped):
             count += 1
             print(json.dumps(hit._asdict()) if args.json else f"{hit.path}:{hit.line}: {hit.kind}: {hit.detail}")
+    report_skipped(skipped)
     print(f"# {count} lead(s)", file=sys.stderr)
-    return 0
+    return status
 
 
 if __name__ == "__main__":

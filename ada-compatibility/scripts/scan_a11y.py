@@ -35,11 +35,16 @@ Usage:
                                     an empty list scans nothing
   scan_a11y.py --json ...
 
+Exit status 2 when a path given on the command line doesn't exist, else 0. Every file that
+could not be scanned (missing, over 2 MB, binary or UTF-16, unreadable) is named on stderr with the
+reason.
+
 Standard library only. Reads files as data; never executes or imports them.
 """
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import os
 import re
@@ -51,13 +56,14 @@ MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TAG_CHARS = 4096
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "target", "build", "dist", "out", ".gradle", ".idea",
-    ".venv", "venv", "__pycache__", ".next", ".nuxt", "coverage", "htmlcov", "vendor", "storybook-static",
+    ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", ".tox", ".next", ".nuxt", ".svelte-kit",
+    ".output", "coverage", "htmlcov", "vendor", "storybook-static", ".lighthouseci",
 }
 TEST_DIRS = {"test", "tests", "__tests__", "__mocks__"}
 TEST_FILE = re.compile(r"\.(?:test|spec)\.[a-z]+$", re.IGNORECASE)
 MARKUP_SUFFIXES = (".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte", ".jsp", ".ftl", ".erb", ".hbs",
                    ".mustache", ".twig", ".jinja", ".j2", ".cshtml", ".razor", ".php", ".astro")
-SCRIPT_SUFFIXES = (".js", ".mjs", ".ts")  # may build markup in template literals
+SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")  # may build markup in template literals
 STYLE_SUFFIXES = (".css", ".scss", ".sass", ".less")
 
 TAG_OPEN = re.compile(r"<([a-zA-Z][a-zA-Z0-9-]*)\b")
@@ -65,6 +71,8 @@ TAG_OPEN = re.compile(r"<([a-zA-Z][a-zA-Z0-9-]*)\b")
 ATTR = re.compile(r"""(\[[\w.:-]+\]|\([\w.:-]+\)|[:@#*a-zA-Z_][-:.\w]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|\{([^{}]*)\}|([^\s"'>]+)))?""")
 LABEL_FOR = re.compile(r"""<label\b[^>]{0,500}?\s(?:(?::|v-bind:|th:)?for|htmlFor|\[for\]|\[attr\.for\])\s*=\s*(?:["'{]\s*["']?)?([^"'}\s>]+)""",
                        re.IGNORECASE)
+STYLE_OPEN = re.compile(r"<style", re.IGNORECASE | re.ASCII)
+STYLE_CLOSE = re.compile(r"</style", re.IGNORECASE | re.ASCII)
 TITLE = re.compile(r"<title\b[^>]{0,200}>\s*([^<\s][^<]*)</title>", re.IGNORECASE)
 HEADING = re.compile(r"<h([1-6])\b", re.IGNORECASE)
 NONE_VALUE = r"\s*(?:none|0(?:px|em|rem)?)\s*(?:!important\s*)?[;}]"
@@ -230,7 +238,7 @@ def scan_markup(path: str, text: str) -> Iterator[Hit]:
     import bisect
     text = blank_comments(text)
     lower_path = path.lower()
-    jsx = lower_path.endswith((".jsx", ".tsx", ".js", ".mjs", ".ts", ".astro"))
+    jsx = lower_path.endswith((".jsx", ".tsx", ".astro") + SCRIPT_SUFFIXES)
     # Outside plain HTML, a capitalised tag is a component (<Button label=…>), not the HTML element.
     components_capitalised = not lower_path.endswith((".html", ".htm"))
     labelled_ids = {m.group(1) for m in LABEL_FOR.finditer(text)}
@@ -350,92 +358,151 @@ def scan_text(path: str, text: str) -> list[Hit]:
     elif lower.endswith(MARKUP_SUFFIXES) or (lower.endswith(SCRIPT_SUFFIXES) and "<" in text):
         hits.extend(scan_markup(path, text))
         if lower.endswith((".html", ".htm", ".vue", ".svelte")):
-            lowered = text.lower()
-            pos = 0
-            while (start := lowered.find("<style", pos)) >= 0:
-                open_end = lowered.find(">", start)
-                close = lowered.find("</style", open_end + 1) if open_end >= 0 else -1
-                if close < 0:
+            # Searched in the text itself: lower() can change its length, which moves every offset.
+            pos = counted = offset = 0
+            while (start := STYLE_OPEN.search(text, pos)):
+                open_end = text.find(">", start.end())
+                close = STYLE_CLOSE.search(text, open_end + 1) if open_end >= 0 else None
+                if not close:
                     break
-                body = text[open_end + 1:close]
-                offset = text.count("\n", 0, open_end + 1)
+                offset += text.count("\n", counted, open_end + 1)  # each newline counted once
+                counted = open_end + 1
+                body = text[open_end + 1:close.start()]
                 hits.extend(h._replace(line=h.line + offset) for h in scan_style(path, body))
-                pos = close + 7
+                pos = close.end()
     elif lower.endswith(SCRIPT_SUFFIXES):
         hits.extend(scan_paste(path, text, Lines(text)))  # no markup, but a listener may still block paste
     return sorted(hits, key=lambda h: h.line)
 
 
-def iter_files(roots: list[str]) -> Iterator[str]:
-    for root in roots:
-        if os.path.isfile(root):
+def walk(root: str, skipped: list) -> Iterator[str]:
+    """The root itself when it is a file, else the files below it. Test files and folders are left out, but
+    only below the root: the folders above it don't make it a test folder."""
+    if os.path.isfile(root):
+        if not is_test_path(root):
             yield root
-            continue
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and d not in TEST_DIRS]
-            for name in filenames:
+        return
+    for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: skipped.append((e.filename, "unreadable folder"))):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and d not in TEST_DIRS]
+        for name in filenames:
+            if not TEST_FILE.search(name):
                 yield os.path.join(dirpath, name)
+
+
+def iter_files(roots: list[str], skipped: list) -> Iterator[str]:
+    """Each file once, even when roots overlap (a file and its directory, or a path listed twice)."""
+    seen: set[str] = set()
+    for root in roots:
+        for path in walk(root, skipped):
+            key = os.path.normcase(os.path.abspath(path))
+            if key not in seen:
+                seen.add(key)
+                yield path
 
 
 def is_test_path(path: str) -> bool:
     """A test file, or a relative path (as git lists it) inside a test folder.
 
-    Folders of an absolute path aren't checked, so a checkout under /home/me/test/ is still scanned;
-    the directory walk prunes test folders below the scan root instead.
+    Folders of an absolute path, or of one that starts with "..", aren't checked, so a checkout under
+    /home/me/test/ is still scanned; the directory walk leaves out test folders below the scan root.
     """
-    parts = re.split(r"[\\/]", path)
+    parts = re.split(r"[\\/]", os.path.normpath(path))
     if TEST_FILE.search(parts[-1]):
         return True
-    return not os.path.isabs(path) and any(p in TEST_DIRS for p in parts[:-1])
+    return not os.path.isabs(path) and parts[0] != ".." and any(p in TEST_DIRS for p in parts[:-1])
 
 
-def scan_file(path: str) -> list[Hit]:
-    """Leads for one file on disk, or none when it is not a UI source file.
-
-    Skips other suffixes, minified scripts, test files, non-regular files (symlinks, FIFOs), files over
-    MAX_FILE_BYTES and binary files; an unreadable file counts as empty.
-    """
-    lower = path.lower()
-    if not lower.endswith(MARKUP_SUFFIXES + SCRIPT_SUFFIXES + STYLE_SUFFIXES) or lower.endswith(".min.js") \
-            or is_test_path(path):
-        return []
+def read_text(path: str) -> tuple[str | None, str]:
+    """A file's text, or None and the reason why the file can't be scanned."""
     try:
         st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE_BYTES:
-            return []
+        # Regular files only: no symlinks, FIFOs or devices (a FIFO would block forever).
+        if not stat.S_ISREG(st.st_mode):
+            return None, "not a regular file"
         with open(path, "rb") as fh:
             data = fh.read(MAX_FILE_BYTES + 1)
-    except OSError:
+    except OSError as error:
+        return None, f"unreadable ({error.strerror})"
+    if len(data) > MAX_FILE_BYTES:
+        return None, f"larger than {MAX_FILE_BYTES // 1024 // 1024} MB"
+    if b"\0" in data[:8192] or data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return None, "binary or UTF-16"
+    return data.decode("utf-8", errors="replace"), ""
+
+
+def scan_file(path: str, skipped: list) -> list[Hit]:
+    """Leads for one file on disk, or none when it is not a UI source file (another suffix, a minified script).
+
+    A UI file that can't be read as text goes to `skipped` with the reason.
+    """
+    lower = path.lower()
+    if not lower.endswith(MARKUP_SUFFIXES + SCRIPT_SUFFIXES + STYLE_SUFFIXES) or lower.endswith(".min.js"):
         return []
-    if len(data) > MAX_FILE_BYTES or b"\0" in data[:8192]:
+    text, reason = read_text(path)
+    if text is None:
+        skipped.append((path, reason))
         return []
-    return scan_text(path, data.decode("utf-8", errors="replace"))
+    return scan_text(path, text)
+
+
+def read_list(name: str) -> list[str]:
+    """The paths in a --files-from list ('-' for stdin), one per line. git prints a path with special
+    or non-ASCII characters in quotes ("caf\\303\\251.html"); that form is decoded."""
+    paths = []
+    with (sys.stdin if name == "-" else open(name, encoding="utf-8", errors="surrogateescape")) as src:
+        for line in src:
+            path = line.strip()
+            if len(path) > 1 and path[0] == path[-1] == '"':
+                path = os.fsdecode(codecs.escape_decode(path[1:-1].encode("utf-8", "surrogateescape"))[0])
+            if path:
+                paths.append(path)
+    return paths
+
+
+def find_roots(named: list[str], listed: list[str], skipped: list) -> tuple[list[str], int]:
+    """(paths that exist, exit status). A path named on the command line must exist (status 2 when not);
+    a missing one in a list is a file the diff deleted, which is only noted."""
+    for path, reason in [(p, "not found") for p in named] + [(p, "not found (deleted?)") for p in listed]:
+        if not os.path.exists(path):
+            skipped.append((path, reason))
+    return [p for p in named + listed if os.path.exists(p)], 0 if all(map(os.path.exists, named)) else 2
+
+
+def report_skipped(skipped: list) -> None:
+    """Name each path that was not scanned on stderr, so a clean result isn't read as covering it."""
+    for path, reason in skipped:
+        print(f"# not scanned: {path}: {reason}", file=sys.stderr)
+    if skipped:
+        print(f"# {len(skipped)} path(s) not scanned", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Scan the paths (or the --files-from list), print one lead per line (or JSON), and return 0.
+    """Scan the paths (or the --files-from list), print one lead per line (or JSON), and return the exit status:
+    0, or 2 when a path given on the command line doesn't exist.
 
-    The lead count goes to stderr. An empty --files-from list scans nothing.
+    The lead count and the paths not scanned go to stderr. An empty --files-from list scans nothing.
     """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*")
     ap.add_argument("--files-from", metavar="FILE", help="read paths, one per line ('-' for stdin)")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
-    roots = list(args.paths)
-    if args.files_from:
-        src = sys.stdin if args.files_from == "-" else open(args.files_from, encoding="utf-8")
-        with src:
-            roots += [p.strip() for p in src if p.strip()]
-    if not roots and not args.files_from:
-        roots = ["."]  # an empty --files-from list (a diff with no files) scans nothing, not the whole tree
+    # File names need not be valid UTF-8: read them as they are, and never fail to print one.
+    for stream, errors in ((sys.stdin, "surrogateescape"), (sys.stdout, "backslashreplace")):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors=errors)
+    skipped: list[tuple[str, str]] = []
+    # An empty --files-from list (a diff with no files) scans nothing, not the whole tree.
+    named = args.paths or ([] if args.files_from else ["."])
+    roots, status = find_roots(named, read_list(args.files_from) if args.files_from else [], skipped)
     count = 0
-    for path in iter_files(roots):
-        for hit in scan_file(path):
+    for path in iter_files(roots, skipped):
+        for hit in scan_file(path, skipped):
             count += 1
             print(json.dumps(hit._asdict()) if args.json else f"{hit.path}:{hit.line}: {hit.kind}: {hit.detail}")
+    report_skipped(skipped)
     print(f"# {count} lead(s)", file=sys.stderr)
-    return 0
+    return status
 
 
 if __name__ == "__main__":

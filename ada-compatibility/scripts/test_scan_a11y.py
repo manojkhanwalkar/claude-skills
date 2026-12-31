@@ -143,8 +143,8 @@ class FrameworkBindingTest(unittest.TestCase):
     def test_test_files_are_skipped(self):
         for path in ("src/test/js/pages.test.js", "a.spec.tsx", "web/__tests__/x.html", "tests/page.html"):
             self.assertTrue(a.is_test_path(path), path)
-            self.assertEqual(a.scan_file(path), [])
         self.assertFalse(a.is_test_path(os.path.join(os.sep, "home", "test", "app", "index.html")))
+        self.assertFalse(a.is_test_path(os.path.join("..", "test", "app", "index.html")))
         self.assertFalse(a.is_test_path("src/contest/index.html"))
 
 
@@ -161,7 +161,25 @@ class StyleTest(unittest.TestCase):
         self.assertEqual([(h.kind, h.line) for h in hits], [("outline-none", 3)])
 
 
+    def test_style_blocks_are_found_whatever_the_text_before_them(self):
+        # "İ".lower() is two characters, so offsets found in a lower-cased copy were wrong.
+        page = '<html lang="tr"><title>x</title>\n' + "İ" * 60 + "<STYLE>\na{outline:none}\n</Style>\n"
+        hits = a.scan_text("a.html", page + "<style>\n\na{outline:0}</style>")
+        self.assertEqual([(h.kind, h.line) for h in hits], [("outline-none", 3), ("outline-none", 7)])
+
+
 class PerformanceTest(unittest.TestCase):
+    def test_many_style_blocks_are_linear(self):
+        def cost(n):
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                self.assertEqual(len(a.scan_text("a.vue", "<style>\na{outline:0}</style>\n" * n)), n)
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        self.assertLess(cost(20_000), 8 * cost(5_000) + 0.05)
+
     def test_large_and_hostile_input_stays_fast(self):
         start = time.monotonic()
         a.scan_text("a.html", "<div " * 100_000)
@@ -240,8 +258,29 @@ class FileTest(unittest.TestCase):
             f.write("<img src=x>" + "x" * a.MAX_FILE_BYTES)
         self.assertEqual(self.run_main(self.root)[1].count("img-alt"), 1)
 
-    def test_missing_path(self):
-        self.assertEqual(self.run_main(os.path.join(self.root, "nope.html"))[:2], (0, ""))
+    def test_a_missing_path_is_an_error_when_named_and_a_note_when_listed(self):
+        nope = os.path.join(self.root, "nope.html")
+        rc, out, err = self.run_main(nope)
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("nope.html: not found\n", err)
+        rc, _, err = self.run_main("--files-from", "-", stdin=nope + "\n")
+        self.assertEqual(rc, 0)
+        self.assertIn("nope.html: not found (deleted?)", err)
+
+    def test_what_cannot_be_read_is_named(self):
+        with open(os.path.join(self.root, "big.html"), "w") as f:
+            f.write("x" * (a.MAX_FILE_BYTES + 1))
+        err = self.run_main(self.root)[2]
+        self.assertIn("big.html: larger than 2 MB", err)
+        self.assertIn("bin.html: binary or UTF-16", err)
+        self.assertIn("# 2 path(s) not scanned", err)
+
+    def test_listed_test_files_are_left_out(self):
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        os.chdir(self.root)
+        out = self.run_main("--files-from", "-", stdin="test/t.html\np.test.js\nindex.html\n")[1]
+        self.assertEqual([line.split(":")[0] for line in out.splitlines()], ["index.html"])
 
 
 if __name__ == "__main__":
