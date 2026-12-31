@@ -183,6 +183,27 @@ class FastMutateTest(unittest.TestCase):
         self.assertEqual(143, stopped.exception.code)
         self.assertEqual({signal.SIG_IGN}, {signal.getsignal(s) for s in fast_mutate.SIGNALS})
 
+    def test_a_signal_that_was_ignored_stays_ignored(self):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as under nohup
+        self.run_main(0, GREEN)
+        self.assertEqual(signal.SIG_IGN, signal.getsignal(signal.SIGHUP))
+        self.assertIs(fast_mutate.stop, signal.getsignal(signal.SIGTERM))
+
+    def test_signals_wait_only_while_the_file_is_written(self):
+        blocked, write, run_tests = [], pathlib.Path.write_bytes, fast_mutate.run_tests
+
+        def note(step, real):
+            def call(*args):
+                waiting = signal.pthread_sigmask(signal.SIG_BLOCK, []) & set(fast_mutate.SIGNALS)
+                blocked.append((step, len(waiting)))
+                return real(*args)
+            return call
+        with mock.patch.object(fast_mutate, "run_tests", note("run", run_tests)):
+            with mock.patch.object(pathlib.Path, "write_bytes", note("write", write)):
+                self.run_main(0, GREEN)
+        # First run_main's own two writes, then the baseline, the mutant, its run and the restore.
+        self.assertEqual([("run", 0), ("write", 3), ("run", 0), ("write", 3)], blocked[2:])
+
     def test_a_signal_during_a_mutant_restores_the_file(self):
         for signum in (signal.SIGTERM, signal.SIGHUP):
             with self.subTest(signum), tempfile.TemporaryDirectory() as tmp:
