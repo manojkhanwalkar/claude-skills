@@ -177,6 +177,12 @@ class FastMutateTest(unittest.TestCase):
                 self.assertEqual(2, fast_mutate.main([tmp, str(mutants), "T"], "unused"))
         return out.getvalue()
 
+    def test_the_first_signal_exits_and_makes_the_others_ignored(self):
+        with self.assertRaises(SystemExit) as stopped:
+            fast_mutate.stop(signal.SIGTERM, None)
+        self.assertEqual(143, stopped.exception.code)
+        self.assertEqual({signal.SIG_IGN}, {signal.getsignal(s) for s in fast_mutate.SIGNALS})
+
     def test_a_signal_during_a_mutant_restores_the_file(self):
         for signum in (signal.SIGTERM, signal.SIGHUP):
             with self.subTest(signum), tempfile.TemporaryDirectory() as tmp:
