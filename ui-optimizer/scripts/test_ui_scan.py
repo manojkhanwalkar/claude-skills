@@ -112,6 +112,22 @@ class StyleAndScriptTest(unittest.TestCase):
               '@font-face { font-family: B; font-display: swap; }'
         self.assertEqual(kinds(css, "s.css"), ["css-import", "font-display"])
 
+    def test_unclosed_font_faces_are_linear(self):
+        # CPU time for 4x the input: about 4x when linear, 16x when quadratic.
+        import time
+
+        def cost(n):
+            best = float("inf")
+            for _ in range(3):
+                start = time.process_time()
+                u.scan_text("a.css", "@font-face {" * n)
+                best = min(best, time.process_time() - start)
+            return best
+
+        self.assertLess(cost(4_000), 8 * cost(1_000) + 0.02)
+        css = "@font-face { font-family: A;\n@font-face { font-family: B; }"  # the closed one is still read
+        self.assertEqual([(h.line, h.kind) for h in u.scan_text("a.css", css)], [(2, "font-display")])
+
     def test_preprocessor_imports_are_build_time(self):
         scss = '@import "variables";\n@import url("https://fonts.example/a.css");\n@import "vendor/reset.css";\n@use "x";'
         self.assertEqual([h.line for h in u.scan_text("s.scss", scss)], [2, 3])

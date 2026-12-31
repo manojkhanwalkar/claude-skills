@@ -79,7 +79,8 @@ ATTR = re.compile(r"""(?:^|\s)(?:v-bind:|v-on:|:|@|#|\*|\(|\[\(?(?:attr\.)?)?([a
 CSS_IMPORT = re.compile(r"^[ \t]*@import\s", re.MULTILINE)
 # Sass and Less inline @import at build time; only url(), .css and remote targets stay runtime requests.
 PRE_IMPORT = re.compile(r"""^[ \t]*@import\s+(?:url\(|["'][^"']*\.css["']|["']https?:)""", re.MULTILINE)
-FONT_FACE = re.compile(r"@font-face\s*\{([^}]*)\}", re.IGNORECASE)
+# Stops at the next @font-face: without that, many unclosed rules take quadratic time.
+FONT_FACE = re.compile(r"@font-face\s*\{((?:(?!@font-face)[^}])*)\}", re.IGNORECASE)
 WHOLE_LIB = re.compile(
     r"""^[ \t]*import\s+(?:\*\s+as\s+\w+|\w+)\s+from\s+['"](lodash|moment|rxjs|date-fns|@mui/icons-material|antd)['"]"""
     r"""|require\(\s*['"](lodash|moment)['"]\s*\)""", re.MULTILINE)
