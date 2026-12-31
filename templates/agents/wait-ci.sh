@@ -6,12 +6,18 @@
 # It waits for checks to register and finish, retrying watcher errors (GitHub unreachable, rate limit,
 # 5xx) with backoff, then prints the merge state and head, and every check that is not passing. --head names
 # the commit just pushed: until the PR shows it, nothing is judged. A head that moves between the reads
-# is read again. The time limit can be overrun by the last gh calls (60 s each at most).
+# is read again.
+# A job with `needs:` registers its check only when the jobs it needs are done, so passing checks alone
+# are not the end: the workflow runs that the push or the PR started for the head (events push,
+# pull_request, pull_request_target and dynamic, such as CodeQL's default setup) must be finished too.
+# One that never finishes ends in exit 2 with its name, never in green. Runs of other events (a manual
+# run, a deployment, a schedule) are not waited for; their registered checks count like any other.
+# Reading the runs needs a token with read access to Actions. The time limit can be overrun by the last gh calls (60 s each at most).
 # Exit codes:
 #   0  every check passes or is skipped, and the PR is CLEAN
 #   1  red: a check failed or was cancelled
-#   2  still pending when the time ran out (not red: run it again)
-#   3  watcher problem: the checks could not be read, none registered, or the head is not --head or keeps
+#   2  a check or a workflow run still pending when the time ran out (not red: run it again)
+#   3  watcher problem: the checks or the workflow runs could not be read, none registered, or the head is not --head or keeps
 #      moving (neither red nor green)
 #   4  every check passes or is skipped, but the merge state is not CLEAN
 #   64 bad arguments
@@ -60,19 +66,34 @@ read_checks() {
   [ -n "$checks" ] && ! grep -qvE $'^(pass|fail|pending|skipping|cancel)\t' <<<"$checks"
 }
 
+# The names of the head's unfinished workflow runs in $runs. Read before the checks: once a run is
+# finished, the next read of the checks holds all of its jobs. The first line tells "none" from "no answer".
+read_runs() {
+  runs=$(gh_call run list --commit "$head" --limit 100 --json status,event,workflowName \
+    -q '"runs", (.[] | select(.status != "completed" and (.event | IN("push", "pull_request", "pull_request_target", "dynamic"))) | .workflowName)') || return 1
+  [ "${runs%%$'\n'*}" = runs ] || return 1
+  runs=$(tail -n +2 <<<"$runs")
+}
+
 errors=0
 while :; do
   problem=''
-  if read_state && head=${state##* } && read_checks; then
+  if read_state && head=${state##* } && read_runs && read_checks; then
     errors=0
     if [ -n "$want" ] && [[ $head != "$want"* ]]; then
       problem="the PR still shows head ${head:0:7}, not ${want:0:7}"
-    elif grep -q $'^pending\t' <<<"$checks"; then
+    elif grep -q $'^pending\t' <<<"$checks" ||
+        { [ -n "$runs" ] && ! grep -qE $'^(fail|cancel)\t' <<<"$checks"; }; then
       if [ $SECONDS -ge $end ]; then
         echo "still pending after ${limit}s"
         grep -E $'^(fail|cancel)\t' <<<"$checks" && exit 1
         grep $'^pending\t' <<<"$checks"
+        [ -n "$runs" ] && sed $'s/^/pending\tworkflow run: /' <<<"$runs"
         exit 2
+      fi
+      if ! grep -q $'^pending\t' <<<"$checks"; then # between two jobs of a run: nothing to watch
+        pause 10
+        continue
       fi
       left=$((end - SECONDS)) # "timeout 0" would mean no limit
       [ $left -gt 0 ] && timeout "$left" gh pr checks "$pr" --watch --interval 15 \

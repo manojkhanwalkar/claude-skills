@@ -1,6 +1,8 @@
 """Tests for templates/agents/wait-ci.sh, run against stub `gh` and `sleep` commands."""
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +21,7 @@ case "$*" in
   *--watch*) [ -f "$dir/slow" ] && exec "$REAL_SLEEP" 20; exit 1 ;;
   "pr checks"*) queue=checks ;;
   "pr view"*) queue=view ;;
+  "run list"*) queue=runs ;;
 esac
 n=$(cat "$dir/$queue.n" 2>/dev/null || echo 0)
 echo $((n + 1)) > "$dir/$queue.n"
@@ -32,6 +35,8 @@ GREEN = (0, "pass\tbuild\nskipping\tdocs")
 PENDING = (0, "pass\tbuild\npending\te2e")
 NETWORK = (1, "error connecting to api.github.com")
 NONE_YET = (1, "no checks reported on the 'x' branch")
+NO_RUNS = (0, "runs")  # what the script's query prints when every run is finished
+BUILD_RUN = (0, "runs\nCI")
 OID = "abc1234" + "0" * 33
 NEW = "def5678" + "0" * 33
 
@@ -49,7 +54,7 @@ exec "$REAL_TIMEOUT" "$@"
 
 
 class WaitCiTest(unittest.TestCase):
-    def run_script(self, checks, view=(CLEAN,), args=("7",), slow=False):
+    def run_script(self, checks, view=(CLEAN,), args=("7",), slow=False, runs=(NO_RUNS,)):
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp)
             (bin_dir / "gh").write_text(STUB)
@@ -59,7 +64,7 @@ class WaitCiTest(unittest.TestCase):
                 (bin_dir / "slow").touch()
             for name in ("gh", "sleep", "timeout"):
                 (bin_dir / name).chmod(0o755)
-            for queue, replies in (("checks", checks), ("view", view)):
+            for queue, replies in (("checks", checks), ("view", view), ("runs", runs)):
                 for i, (code, text) in enumerate(replies):
                     (bin_dir / f"{queue}.{i}").write_text(f"{code}\n{text}\n")
             env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}",
@@ -161,7 +166,49 @@ class WaitCiTest(unittest.TestCase):
 
     def test_every_gh_read_has_a_timeout(self):
         self.run_script([GREEN])
-        self.assertEqual(["60 gh"] * 3, [t[:5] for t in self.timeouts])
+        self.assertEqual(["60 gh"] * 4, [t[:5] for t in self.timeouts])
+
+    def test_passing_checks_are_not_green_while_a_run_has_jobs_to_register(self):
+        # `Build & test` needs the first job, so its check appears only when that job is done.
+        late = (0, "pass\tcompile\nfail\tBuild & test")
+        code, out = self.run_script([(0, "pass\tcompile"), late], runs=[BUILD_RUN, NO_RUNS])
+        self.assertEqual(1, code)
+        self.assertIn("fail\tBuild & test", out)
+        blocked = self.run_script([GREEN], view=[state("BLOCKED"), CLEAN], runs=[BUILD_RUN, NO_RUNS])
+        self.assertEqual((0, "CLEAN abc1234\n"), blocked)
+
+    def test_the_runs_of_the_head_are_read_before_the_checks(self):
+        self.run_script([GREEN])
+        kinds = [c.split(" -", 1)[0] for c in self.calls]
+        self.assertLess(kinds.index("run list"), kinds.index("pr checks 7"))
+        self.assertIn(f"--commit {OID} ", self.calls[kinds.index("run list")])
+
+    def test_a_run_that_never_finishes_is_still_pending_and_named(self):
+        code, out = self.run_script([GREEN], args=("7", "0"), runs=[BUILD_RUN])
+        self.assertEqual(2, code)
+        self.assertIn("pending\tworkflow run: CI\n", out)
+
+    def test_a_red_check_does_not_wait_for_an_unfinished_run(self):
+        self.assertEqual(1, self.run_script([(0, "fail\tbuild")], runs=[BUILD_RUN])[0])
+        self.assertEqual([], self.sleeps)
+
+    def test_an_unreadable_run_list_is_a_watcher_problem_never_green(self):
+        for reply in (NETWORK, (0, ""), (0, "something else")):
+            code, out = self.run_script([GREEN], runs=[reply])
+            self.assertEqual(3, code, reply)
+            self.assertIn("watcher problem", out)
+        self.assertEqual(0, self.run_script([GREEN], runs=[NETWORK, NO_RUNS])[0])
+
+    @unittest.skipUnless(shutil.which("jq"), "needs jq")
+    def test_only_runs_the_push_or_the_pr_started_are_waited_for(self):
+        self.run_script([GREEN])
+        query = re.search(r"-q '(\"runs\".*?)'\)", SCRIPT.read_text(), re.S).group(1)
+        runs = [{"event": e, "status": s, "workflowName": f"{e} {s}"}
+                for e in ("push", "pull_request", "pull_request_target", "dynamic", "workflow_dispatch", "deployment")
+                for s in ("completed", "queued", "waiting")]
+        done = subprocess.run(["jq", "-r", query], input=json.dumps(runs), capture_output=True, text=True, timeout=30)
+        self.assertEqual(["runs"] + [f"{e} {s}" for e in ("push", "pull_request", "pull_request_target", "dynamic")
+                                     for s in ("queued", "waiting")], done.stdout.splitlines())
 
     def test_a_hanging_watch_is_cut_at_the_limit(self):
         start = time.monotonic()
