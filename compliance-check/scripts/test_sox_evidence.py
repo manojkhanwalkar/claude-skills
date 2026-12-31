@@ -312,7 +312,7 @@ def full_fake(api=None, cli=None):
                                            commit(D1, [R1]), commit(R1, [])],
         f"commits/{L1}/pulls": [],
         f"commits/{D1}/pulls": [],
-        f"commits/{R1}/pulls": [{"number": 12, "merged_at": "2026-02-01"}],
+        f"commits/{R1}/pulls": [{"number": 12, "merged_at": "2026-02-01", "base": {"ref": "main"}}],
         f"commits/{E1}/pulls": sx.GhError("HTTP 500"),
         f"repos/{REPO}/environments": [{"name": "Production EU", "deployment_branch_policy": {"p": 1},
                                         "protection_rules": [{"type": "required_reviewers", "prevent_self_review": True,
@@ -523,7 +523,7 @@ class PushedInThePeriodTest(unittest.TestCase):
         # A period that has ended: what lies on top may have been pushed after it.
         flagged, gaps = self.result(self.gather(HistoryGh([x, n, p, o])))
         self.assertEqual((flagged, len(gaps)), ([], 1))
-        self.assertIn(f"x, dated {OLD_DAY}, has no merged pull request and was pushed in the period or after it", gaps[0])
+        self.assertIn(f"x, dated {OLD_DAY}, has no pull request merged into main and was pushed in the period or after it", gaps[0])
         later = ("z", "2026-04-05", [(9, "2026-04-05", "main")])
         self.assertEqual(self.result(self.gather(HistoryGh([x, later, n, p, o]))), ([], []))
 
@@ -604,6 +604,138 @@ class PushedInThePeriodTest(unittest.TestCase):
         gh = HistoryGh([("a", "2026-02-09", []), ("b", "2026-02-09", [])])
         gh.history["b"]["parents"] = [{"sha": "a"}]
         self.assertEqual(self.result(self.gather(gh))[0], ["a", "b"])
+
+
+def pull(number, base, at="2026-02-02", merge=None, stack=None):
+    """A merged pull request as the pulls endpoints return it."""
+    out = {"number": number, "merged_at": f"{at}T00:00:00Z", "base": {"ref": base}, "merge_commit_sha": merge or f"m{number}"}
+    return {**out, "stack": {"base": {"ref": stack}}} if stack else out
+
+
+class RoutesGh(HistoryGh):
+    """HistoryGh with one commit, c, pushed to main above PR 1's, and PRs merged into other branches.
+
+    pulls are c's PRs, heads the PRs from each branch, held the commits each PR lists, and branches what
+    GitHub answers for a branch name (another name once it was renamed)."""
+
+    def __init__(self, pulls, heads=None, held=None, branches=None, deployed=None, first="2026-02-01"):
+        super().__init__([("c", "2026-02-03", []), ("o", first, [(1, first, "main")])])
+        self.pulls["c"], self.heads, self.held = pulls, heads or {}, held or {}
+        if deployed:  # a commit that is on no push to main
+            self.pulls = {deployed: pulls, "c": [pull(2, "main")], "o": self.pulls["o"]}
+        self.branches, self.deployed = branches or {}, deployed
+
+    def api(self, path, paginate=False):
+        if path == f"repos/{REPO}/environments?per_page=100" and self.deployed:
+            return [{"name": "prod"}]
+        if "/deployments?" in path:
+            return [{"id": 1, "sha": self.deployed, "created_at": "2026-02-04T00:00:00Z"}] if self.deployed else []
+        for pattern, answers in ((r"pulls\?state=closed&head=[\w-]+:(\S+)&per_page=100", self.heads),
+                                 (r"pulls/(\d+)/commits\?per_page=100", self.held), (r"branches/(\S+)", self.branches)):
+            m = re.fullmatch(f"repos/{REPO}/{pattern}", path)
+            if m and m[1] != "main" and "/protection" not in path:
+                self.calls.append(path)
+                answer = answers.get(m[1], sx.GhError("HTTP 404: Branch not found") if answers is self.branches else [])
+                if isinstance(answer, Exception):
+                    raise answer
+                return {"name": answer} if answers is self.branches else answer
+        return super().api(path, paginate)
+
+
+def shas(*names):
+    return [{"sha": name} for name in names]
+
+
+class PullRequestIntoAnotherBranchTest(unittest.TestCase):
+    def told(self, max_lookups=200, **routes):
+        """(the exceptions' details, the gaps) about commits, PRs and deployments."""
+        pack = sx.gather_all(RoutesGh(**routes), REPO, SINCE, UNTIL, None, set(), [], max_lookups, TODAY)
+        return ([e["detail"] for e in pack.exceptions if e["item"].startswith(("commit ", "deployment "))],
+                [g for g in pack.gaps if g.startswith(("change/", "deploy/deployment"))])
+
+    def test_a_direct_push_of_commits_from_a_pr_into_another_branch(self):
+        why = "on main with no pull request merged into main (PR #5 was merged into sandbox)"
+        five = pull(5, "sandbox")
+        self.assertEqual(self.told(pulls=[five], branches={"sandbox": "sandbox"}), ([why], []))
+        # Deleting the branch afterwards hides nothing: main already had its name, as PR 1 shows.
+        self.assertEqual(self.told(pulls=[five]), ([why], []))
+        # A later PR from sandbox that does not list the commit did not bring it to main.
+        self.assertEqual(self.told(pulls=[five], heads={"sandbox": [pull(6, "main")]}, held={"6": shas("later")}),
+                         ([why], []))
+        # Nor did one that brought the same change as a squash commit.
+        self.assertEqual(self.told(pulls=[five], heads={"sandbox": [pull(6, "main")]}, held={"6": shas("m5")}),
+                         ([why], []))
+        self.assertEqual(self.told(pulls=[five, pull(7, "main")]), ([], []))  # its other PR did
+
+    def test_a_deployed_commit_of_a_pr_into_another_branch(self):
+        why = "deployed commit x has no pull request merged into main (PR #5 was merged into release/1)"
+        self.assertEqual(self.told(pulls=[pull(5, "release/1")], branches={"release%2F1": "release/1"}, deployed="x"),
+                         ([why], []))
+        self.assertEqual(self.told(pulls=[], deployed="x"), (["deployed commit x has no pull request merged into main"], []))
+        self.assertEqual(self.told(pulls=[pull(7, "main")], deployed="x"), ([], []))
+
+    def test_a_base_branch_that_reached_main_through_its_own_pr(self):
+        # 5 went into "a", which went into "b" by PR 6, which went into main by PR 7: squash or merge commits.
+        chain = {"heads": {"a": [pull(6, "b")], "b": [pull(7, "main")]}, "held": {"6": shas("m5"), "7": shas("m6")}}
+        self.assertEqual(self.told(pulls=[pull(5, "a")], deployed="x", **chain), ([], []))
+        one = {"heads": {"a": [pull(6, "main")]}, "held": {"6": shas("c")}}
+        self.assertEqual(self.told(pulls=[pull(5, "a")], **one), ([], []))
+        # Rebased or squashed onto other shas: can't tell for a deployment.
+        flagged, gaps = self.told(pulls=[pull(5, "a")], deployed="x", heads=one["heads"], held={"6": shas("other")})
+        self.assertEqual((flagged, len(gaps)), ([], 1))
+        self.assertIn("deployed commit x: PR #5 was merged into a; can't tell whether that change was merged into main",
+                      gaps[0])
+        # The whole way counts: "b" never reached main.
+        flagged, _ = self.told(pulls=[pull(5, "a")], deployed="x", heads={"a": [pull(6, "b")], "b": [pull(5, "a")]},
+                               held={"6": shas("m5"), "5": shas("m6")})
+        self.assertEqual(len(flagged), 1)
+
+    def test_a_list_that_is_cut_off_is_a_gap(self):
+        for heads, held in (({"a": [pull(6, "main")]}, {"6": shas(*map(str, range(sx.PR_COMMITS_CAP)))}),
+                            ({"a": [{"number": n, "merged_at": None} for n in range(sx.PAGE)]}, {})):
+            flagged, gaps = self.told(pulls=[pull(5, "a")], heads=heads, held=held)
+            self.assertEqual((flagged, len(gaps)), ([], 1))
+            self.assertIn("change/commit c: PR #5 was merged into a; can't tell how it reached main", gaps[0])
+
+    def test_a_former_name_of_the_default_branch_is_a_gap(self):
+        five = pull(5, "master")
+        for deployed in (None, "x"):
+            flagged, gaps = self.told(pulls=[five], branches={"master": "main"}, deployed=deployed)
+            self.assertEqual(flagged, [])
+            self.assertEqual(gaps, ["change/merged_prs: #5 merged into master, a former name of main, so not in the "
+                                    "list of merged PRs; check their approvals by hand"])
+        # GitHub no longer knows the name, and no PR into main is older: it may have been the default branch.
+        flagged, gaps = self.told(pulls=[five], first="2026-02-03")
+        self.assertEqual((flagged, len(gaps)), ([], 1))
+        self.assertIn("PR #5 was merged into master; can't tell", gaps[0])
+        for broken in (sx.GhError("HTTP 500"), sx.GhError("timed out after 60s")):
+            flagged, gaps = self.told(pulls=[five], branches={"master": broken})
+            self.assertEqual((flagged, len(gaps)), ([], 1), broken)
+        # A branch renamed on the way: "a" went into main under its former name.
+        flagged, gaps = self.told(pulls=[pull(5, "a")], heads={"a": [pull(6, "master")]}, held={"6": shas("c")},
+                                  branches={"master": "main"})
+        self.assertEqual(flagged, [])
+        self.assertIn("#6 merged into master, a former name of main", gaps[0])
+
+    def test_the_period_starts_at_a_pr_into_a_former_name(self):
+        gh = RoutesGh([], branches={"master": "main"}, first="2025-12-01")
+        gh.pulls = {"c": [pull(2, "main")], "o": [pull(1, "master", "2025-12-01")]}
+        pack = sx.gather_all(gh, REPO, SINCE, UNTIL, "none", set(), [], 200, TODAY)
+        self.assertFalse([g for g in pack.gaps if g.startswith("change/")])
+
+    def test_a_pr_merged_as_part_of_a_stack_is_a_gap(self):
+        # GitHub merges a stack onto main at once, and each PR keeps the PR below it as its base.
+        flagged, gaps = self.told(pulls=[pull(5, "a", merge="c", stack="main")])
+        self.assertEqual(flagged, [])
+        self.assertIn("#5 merged as part of a stack on main, so not in the list", gaps[0])
+        self.assertEqual(len(self.told(pulls=[pull(5, "a", stack="develop")])[0]), 1)
+
+    def test_running_out_of_lookups_is_never_silent(self):
+        chain = {"heads": {"a": [pull(6, "main")]}, "held": {"6": shas("other")}}
+        for deployed in (None, "x"):
+            for allowed in range(12):
+                flagged, gaps = self.told(allowed, pulls=[pull(5, "a")], deployed=deployed, **chain)
+                self.assertTrue(flagged or gaps, (deployed, allowed))
 
 
 class OutputAndMainTest(unittest.TestCase):
