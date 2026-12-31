@@ -6,7 +6,7 @@ Backs rule 13 in `~/.claude/CLAUDE.md`. Copy this directory next to the work (fo
 |---|---|
 | `fast-test.sh <worktree> <TestClass>...` | Compiles only the sources that differ from `HEAD` with `javac` (no Error Prone, no Checkstyle) against a cached baseline of `HEAD`, runs the named JUnit classes with the launcher, prints failing test names (`FAIL` for an assertion failure, `ERROR` for anything else). About 3 s per run after a one-time baseline compile of about 20 s. Exit 0 passed, 1 tests failed, 2 setup problem, 3 compile error. Writes only under this directory. |
 | `RunTests.java` | The small JUnit launcher `fast-test.sh` compiles and runs. |
-| `fast-mutate.py <worktree> <mutants.json> <TestClass>...` | First runs the unmutated tests and stops unless at least one runs and all pass. Then applies each mutant in turn (JSON list of `name`, `file`, `old`, `new`; `old` must occur exactly once), runs `fast-test.sh`, restores the file in a `finally` block, prints `KILLED by <test names>` (a named assertion failure), `SURVIVED`, `UNPROVEN` (another exception, a crash or a timeout), `COMPILE-FAIL`, `BAD-PATTERN` or `SETUP-ERROR`. Exit 0 every mutant killed, 1 any not killed, 2 the baseline is not green. See `example.json`. |
+| `fast-mutate.py <worktree> <mutants.json> <TestClass>...` | Stops when a file to mutate differs from `HEAD` (it may be a mutant that a killed run left behind), then runs the unmutated tests and stops unless at least one runs and all pass. Then applies each mutant in turn (JSON list of `name`, `file`, `old`, `new`; `old` must occur exactly once), runs `fast-test.sh`, restores the file byte for byte (also when stopped with SIGINT, SIGTERM or SIGHUP; after a SIGKILL the next run reports the leftover), prints `KILLED by <test names>` (a named assertion failure), `SURVIVED`, `UNPROVEN` (another exception, a crash or a timeout), `COMPILE-FAIL`, `BAD-PATTERN` or `SETUP-ERROR`. Exit 0 every mutant killed, 1 any not killed, 2 the baseline is not green or a file is not committed, 128 + the signal when stopped. See `example.json`. |
 | `mvnslot.sh <command...>` | Runs the command while holding one of two `flock` slots, so at most two Maven builds run at once (a third caused out-of-memory kills, exit 137, on 8 cores and 30 GB). Waits up to 20 minutes for a slot. |
 | `BRIEF-COMMON.md` | The shared part of a coder agent's prompt: hard rules, the fast loop, the 8-mutant policy, style, deliverables and the report format. |
 
@@ -20,5 +20,5 @@ Backs rule 13 in `~/.claude/CLAUDE.md`. Copy this directory next to the work (fo
 ## Needs
 
 - A Maven project with JUnit 5/6 and one earlier Maven build in the worktree (`fast-test.sh` reads the dependency jars from a surefire report in `target/surefire-reports`).
-- Commit the code before running mutants, so the baseline includes it.
+- Commit the code before running mutants: the baseline is `HEAD`, and `fast-mutate.py` refuses a file with uncommitted changes.
 - The class-path layout is Maven's: `src/main/java`, `src/test/java`. Other build tools need their own version of the inner loop.

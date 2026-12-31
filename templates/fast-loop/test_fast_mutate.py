@@ -5,9 +5,12 @@ import io
 import json
 import pathlib
 import shutil
+import signal
 import stat
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -34,20 +37,51 @@ def fake_runner(directory: pathlib.Path, code: int, lines: str = "",
     return script
 
 
+def commit_all(root: pathlib.Path) -> None:
+    for args in (["init", "-q"], ["add", "-A"],
+                 ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x"]):
+        subprocess.run(["git", "-C", str(root), "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", *args],
+                       check=True, timeout=60)
+
+
+REAL_RUN = subprocess.run
+
+
+def runner_replies(*replies):
+    """Replaces subprocess.run for the test runner only: git still runs."""
+    queue = iter(replies)
+
+    def run(args, **kwargs):
+        if args[0] == "git":
+            return REAL_RUN(args, **kwargs)
+        reply = next(queue)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+    return mock.patch.object(fast_mutate.subprocess, "run", side_effect=run)
+
+
 class FastMutateTest(unittest.TestCase):
-    def run_main(self, code, lines="", old="x = 1", count=1, baseline=(0, GREEN), runner=None):
+    def setUp(self):
+        for s in fast_mutate.SIGNALS:  # main() installs its own handlers
+            self.addCleanup(signal.signal, s, signal.getsignal(s))
+
+    def run_main(self, code, lines="", old="x = 1", count=1, baseline=(0, GREEN), runner=None,
+                 text="class A { int x = 1; }\n", uncommitted=""):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             src = root / "A.java"
-            text = "class A { int x = 1; }\n"
-            src.write_text(text, encoding="utf-8")
+            src.write_bytes(text.encode("utf-8"))
+            commit_all(root)
+            text += uncommitted
+            src.write_bytes(text.encode("utf-8"))
             mutants = root / "m.json"
             mutants.write_text(json.dumps([{"name": "m1", "file": "A.java", "old": old, "new": "x = 2"}] * count))
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 result = fast_mutate.main([str(root), str(mutants), "T"],
                                           runner or fake_runner(root, code, lines, baseline))
-            self.assertEqual(text, src.read_text(encoding="utf-8"), "the file must be restored")
+            self.assertEqual(text.encode("utf-8"), src.read_bytes(), "the file must be restored")
             return result, out.getvalue()
 
     def test_assertion_failure_is_a_kill_and_names_the_test(self):
@@ -72,11 +106,12 @@ class FastMutateTest(unittest.TestCase):
     def test_timeout_is_unproven_and_fails_the_baseline(self):
         expired = subprocess.TimeoutExpired("fast-test.sh", 300)
         green = subprocess.CompletedProcess([], 0, GREEN, "")
-        with mock.patch.object(fast_mutate.subprocess, "run", side_effect=[green, expired]):
+        with runner_replies(green, expired) as run:
             result, out = self.run_main(0, runner="unused")
+        self.assertEqual(300, run.call_args.kwargs["timeout"])
         self.assertIn("m1: UNPROVEN (timed out)", out)
         self.assertEqual(1, result)
-        with mock.patch.object(fast_mutate.subprocess, "run", side_effect=expired):
+        with runner_replies(expired):
             result, out = self.run_main(0, runner="unused")
         self.assertIn("BASELINE-NOT-GREEN (timed out)", out)
         self.assertEqual(2, result)
@@ -115,6 +150,64 @@ class FastMutateTest(unittest.TestCase):
         result, out = self.run_main(0, count=0)
         self.assertIn("no mutants", out)
         self.assertEqual(2, result)
+
+    def test_a_crlf_file_is_restored_byte_for_byte(self):
+        text = "class A {\r\n  int y;\r\n  int x = 1;\r\n}\r\n"
+        for old in ("x = 1", "int y;\n  int x = 1"):  # run_main compares the bytes
+            result, out = self.run_main(1, "FAIL t() :: x", old=old, text=text)
+            self.assertIn("m1: KILLED by t", out)
+            self.assertEqual(0, result)
+
+    def test_a_file_that_differs_from_head_is_refused(self):
+        with runner_replies():  # the runner is never called
+            result, out = self.run_main(1, runner="unused", uncommitted="// left over\n")
+        self.assertEqual(2, result)
+        self.assertIn("NOT-AS-COMMITTED", out)
+        self.assertIn("A.java", out)
+        with runner_replies():
+            with mock.patch.dict("os.environ", GIT_DIR="/nonexistent"):  # git cannot tell: refused too
+                self.assertIn("nothing mutated", self.check_only())
+
+    def check_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mutants = pathlib.Path(tmp) / "m.json"
+            mutants.write_text(json.dumps([{"name": "m1", "file": "A.java", "old": "a", "new": "b"}]))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(2, fast_mutate.main([tmp, str(mutants), "T"], "unused"))
+        return out.getvalue()
+
+    def test_a_signal_during_a_mutant_restores_the_file(self):
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum), tempfile.TemporaryDirectory() as tmp:
+                tools, root = pathlib.Path(tmp) / "tools", pathlib.Path(tmp) / "wt"
+                tools.mkdir()
+                root.mkdir()
+                shutil.copy(HERE / "fast-mutate.py", tools)
+                fake = fake_runner(tools, 0)
+                started = tools / "started"
+                fake.write_text(fake.read_text().replace(
+                    "cat <<", f"touch '{started}'; exec sleep 60\ncat <<", 1))
+                fake.rename(tools / "fast-test.sh")
+                (root / "A.java").write_text("class A { int x = 1; }\n")
+                commit_all(root)
+                mutants = tools / "m.json"
+                mutants.write_text(json.dumps([{"name": "m1", "file": "A.java", "old": "x = 1", "new": "x = 2"}]))
+                run = subprocess.Popen([sys.executable, str(tools / "fast-mutate.py"), str(root), str(mutants), "T"],
+                                       stdout=subprocess.DEVNULL)
+                try:
+                    end = time.monotonic() + 30
+                    while not started.exists() and run.poll() is None and time.monotonic() < end:
+                        time.sleep(0.02)
+                    self.assertTrue(started.exists(), "the mutant's test run never started")
+                    self.assertIn("x = 2", (root / "A.java").read_text())
+                    run.send_signal(signum)
+                    run.send_signal(signum)  # a second one must not stop the restore
+                    self.assertEqual(128 + signum, run.wait(timeout=30))
+                finally:
+                    run.kill()
+                    run.wait(timeout=30)
+                self.assertEqual("class A { int x = 1; }\n", (root / "A.java").read_text())
 
 
 def jupiter_jars():

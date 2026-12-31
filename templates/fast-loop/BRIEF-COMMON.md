@@ -12,7 +12,7 @@ Repo: the project named in your task (Java and the Maven wrapper). Work ONLY in 
 - Tools in the tools directory (no Maven, javac + JUnit launcher, ~3 s per run after a one-time ~20 s baseline compile; no Error Prone/Checkstyle):
   - `fast-test.sh <worktree> <fully.qualified.TestClass>...` compiles only files that differ from HEAD and runs the named test classes, printing failing test names (exit 0 pass, 1 test failure, 3 compile error).
   - `fast-mutate.py <worktree> <mutants.json> <TestClass>...` checks that the unmutated tests are green, then runs mutants: JSON list of {name, file, old, new} where `old` occurs exactly once; prints `KILLED by <test names>` / `SURVIVED` / `UNPROVEN` (not a kill: add an assertion) / `COMPILE-FAIL` / `BAD-PATTERN` / `SETUP-ERROR`; restores the file after every mutant. See example.json next to it.
-  - The first call needs one surefire report in the worktree's target/surefire-reports (one is provided) and compiles a baseline of HEAD; commit your code (git add + git commit) BEFORE mutation checks so the baseline includes it (a mutant is compared against HEAD).
+  - The first call needs one surefire report in the worktree's target/surefire-reports (one is provided) and compiles a baseline of HEAD; commit your code (git add + git commit) BEFORE mutation checks so the baseline includes it (a mutant is compared against HEAD; a file with uncommitted changes is refused).
 - Run Maven (`mvnslot.sh ... spotless:apply`, `checkstyle:check`, the touched tests, and finally ONE unfiltered `./mvnw -q verify`) only for the gates: formatting, Checkstyle/Error Prone, and the final verify.
 
 ## Mutation policy (changed to save time)

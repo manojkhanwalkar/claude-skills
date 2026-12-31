@@ -3,20 +3,45 @@
 
 Usage: fast-mutate.py <worktree> <mutants.json> <TestClass> [<TestClass> ...]
 mutants.json: [{"name": "...", "file": "src/main/java/.../X.java", "old": "exact text", "new": "mutated text"}, ...]
-First runs the unmutated tests: unless at least one test runs and all pass, nothing is mutated.
-For each mutant: apply it (the `old` text must occur exactly once), run fast-test.sh, restore the file from
-a backup in a finally block, print `name: KILLED by <test names>` / `SURVIVED` / `UNPROVEN (why)` /
+Every file to mutate must match HEAD: a difference may be a mutant that a killed run left behind.
+Then runs the unmutated tests: unless at least one test runs and all pass, nothing is mutated.
+For each mutant: apply it (the `old` text must occur exactly once), run fast-test.sh, restore the file's
+bytes in a finally block (also on SIGINT, SIGTERM and SIGHUP; SIGKILL cannot be caught), print `name: KILLED by <test names>` / `SURVIVED` / `UNPROVEN (why)` /
 `COMPILE-FAIL` / `BAD-PATTERN` / `SETUP-ERROR`. Only a named assertion failure counts as KILLED: a crash,
 another exception or a timeout is UNPROVEN. The worktree's files are restored after every mutant.
-Exit: 0 every mutant killed, 1 any mutant not killed, 2 the baseline is not green (or no mutants).
+Exit: 0 every mutant killed, 1 any mutant not killed, 2 the baseline is not green (or no mutants,
+or a file differs from HEAD), 128 + the signal number when stopped by a signal.
 """
 import json
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+def stop(signum, _frame):
+    """Exit through the finally blocks; a second signal must not interrupt the restore."""
+    for s in SIGNALS:
+        signal.signal(s, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
+def differs_from_head(wt, files):
+    """What git says about these files when they are not as committed ("" when they are)."""
+    r = subprocess.run(["git", "--literal-pathspecs", "-C", str(wt), "status", "--porcelain", "--", *files],
+                       capture_output=True, text=True, timeout=60)
+    return (r.stdout if r.returncode == 0 else r.stderr or "git status failed").strip()
+
+
+def mutate(text, old, new):
+    """(matches of `old`, the mutated text); a line break in `old` or `new` follows the file's."""
+    if "\r\n" in text:
+        old, new = (re.sub(r"\r?\n", "\r\n", s) for s in (old, new))
+    return text.count(old), text.replace(old, new)
 
 
 def run_tests(runner, wt, tests):
@@ -43,6 +68,14 @@ def main(argv=None, runner=HERE / "fast-test.sh") -> int:
     if not mutants:
         print("no mutants: nothing was checked")
         return 2
+    changed = differs_from_head(wt, sorted({m["file"] for m in mutants}))
+    if changed:
+        print("NOT-AS-COMMITTED: nothing mutated. Commit the work, or restore a mutant that a killed run "
+              f"left behind:\n{changed}")
+        return 2
+    for s in SIGNALS:
+        if signal.getsignal(s) != signal.SIG_IGN:  # nohup and background jobs ignore some of them
+            signal.signal(s, stop)
     code, out = run_tests(runner, wt, tests)
     if not is_green(code, out):
         state = "timed out" if code is None else f"exit {code}"
@@ -51,15 +84,21 @@ def main(argv=None, runner=HERE / "fast-test.sh") -> int:
     killed = 0
     for m in mutants:
         path = wt / m["file"]
-        original = path.read_text(encoding="utf-8")
-        if original.count(m["old"]) != 1:
-            print(f'{m["name"]}: BAD-PATTERN ({original.count(m["old"])} matches)')
+        original = path.read_bytes()
+        matches, mutated = mutate(original.decode("utf-8"), m["old"], m["new"])
+        if matches != 1:
+            print(f'{m["name"]}: BAD-PATTERN ({matches} matches)')
             continue
+        # Signals wait while the file is written, so they can stop only the test run.
+        signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
         try:
-            path.write_text(original.replace(m["old"], m["new"]), encoding="utf-8")
+            path.write_bytes(mutated.encode("utf-8"))
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
             code, out = run_tests(runner, wt, tests)
+            signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
         finally:
-            path.write_text(original, encoding="utf-8")
+            path.write_bytes(original)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
         # RunTests prints FAIL for assertion failures and ERROR for everything else.
         names = [line[5:].split(" :: ")[0].removesuffix("()").strip()
                  for line in out if line.startswith("FAIL ")]
