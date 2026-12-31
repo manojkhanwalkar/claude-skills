@@ -9,7 +9,8 @@ with its START version:
     comments must be the same line for line (indentation and blank lines aside).
   * Python: the syntax trees must match once module, class and function docstrings are removed.
   * Every language: tool directives written as comments (//go:build, @ts-ignore, eslint-disable,
-    # noqa, # type: ignore, /// <reference>, ...) must not change, since they are code to a tool.
+    # noqa, # type: ignore, /// <reference>, ...) must not change or move to other code, since they
+    are code to a tool.
   * A file's mode must not change, and where the lexer can't tell a string from a comment the file
     fails with "check it by eye".
   * A new file passes only as a package doc file (package-info.java, doc.go) holding comments
@@ -21,6 +22,7 @@ import argparse
 import ast
 import functools
 import io
+import itertools
 import os
 import re
 import subprocess
@@ -41,20 +43,35 @@ _TOKENS = {
     "java": re.compile(r"""/\*|//|"{3}|["']"""),
     "go": re.compile(r"""/\*|//|["'`]"""),
     "rust": re.compile(r"""/\*|//|(?<!\w)[bc]?r#*"|["']"""),
-    "kotlin": re.compile(r"""/\*|//|[(){}]|"{3}|["'`]"""),
-    "swift": re.compile(r"""/\*|//|[(){}]|(?<!#)#+/|(?<!#)#*"(?:"")?|`"""),
-    "csharp": re.compile(r"""/\*|//|[(){}]|(?<![$@"])[$@]*"+|'"""),
+    "kotlin": re.compile(r"""/\*|//|[(){}]|(?:\$\$+)?(?:"{3}|")|['`]"""),
+    "swift": re.compile(r"""/\*|//|[(){}]|(?<!#)#+/|(?<!#)#*"(?:"")?|`|/"""),
+    # The rest of a #region, #error or #warning line is text, and that of a "#:" line is an argument.
+    "csharp": re.compile(r"""/\*|//|[(){}]|(?<![$@"])[$@]*"+|'"""
+                         r"""|^[ \t]*\#[ \t]*(?:(?:end)?region\b|error\b|warning\b|:)[^\n]*""", re.M),
     "js": re.compile(r"""/\*|//|[(){}]|["'`]|/"""),
+    "jsx": re.compile(r"""/\*|//|[(){}]|["'`]|/|<"""),
 }
 _ESCAPE = r"\\[\s\S]"
 _RUST_CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F_]{1,8}\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'")  # else a lifetime
 _REGEX = re.compile(r"/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/")
-_REGEX_BEFORE = re.compile(r"(?:^|[(,=:\[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|"
-                           r"void|yield|await|delete|throw|new))\s*$")
-_CONTROL = re.compile(r"(?<![.\w$])(?:if|while|for|with|for\s+await)$")  # "if (x) /re/": not a division
+_WORD = (r"(?<![\w$#])(?:return|typeof|case|do|else|in|of|void|yield|await|delete|throw|new|default"
+         r"|instanceof)")
+# Where a value can start, so a slash there starts a regex literal and "<" a JSX element.
+_VALUE_BEFORE = re.compile(r"(?:^|[(,=:\[!&|?{};+\-*/%<>~^]|" + _WORD + r")$")
+_PROPERTY = re.compile(r"(?<!\.)\.\s*[\w$]+$")  # "a.in" is a value, whatever the word; "...await" is not
+_EITHER = re.compile(r"(?:\}|(?<![\w$#])(?:of|yield|await))$")  # "}" ends a block or an object
+_CONTROL = re.compile(r"(?<![.\w$#])(?:if|while|for|with|for\s+await)$")  # "if (x) /re/": not a division
 _MISLEADING = re.compile(r"[\"'`]|//|/\*")
+_TAG = re.compile(r"<(/|\s+/(?!/))?\s*(?:[\w$][\w$.:-]*(?:<[^<>(){}]*>)?)?(?=[\s/>{])")
+_IN_TAG = re.compile(r"""/\*|//|\{|"[^"]*"|'[^']*'|(?:/\s*)?>|[<"'}]""")
+_TEXT_END = re.compile(r"[{}<>]")
+_GENERIC = re.compile(r"<\s*(?:const\s+)?[\w$]+\s*(?:[,=]|extends\b(?!\s*[=>/]))")  # "<T,>(x: T) => x" in .tsx
+# In Shift-JIS, GBK or Big5 the second byte of a letter can look like one of these.
+_HALF_LETTER = re.compile(r"[\udc80-\udcff][\\`{}]")
 MAX_REGEX = 2000  # characters; a bound keeps the check linear
 MAX_NESTING = 40  # strings inside interpolations inside strings
+# These reach a line further down, where a new comment would push the code out of reach.
+NEXT_LINE = re.compile(r"next-?line|disable[-:]next|ignore next|nosemgrep|codeql|gitleaks:allow|deno-lint-ignore")
 DIRECTIVE = re.compile(
     r"^(?:#!|//go:|//line |//export |//extern |//\s*\+[\w./-]+|///\s*<(?:reference|amd)"
     r"|//\s*#(?:region|endregion)|(?:/\*|//)\s*(?:eslint|global|jshint)\b)"
@@ -73,7 +90,7 @@ GIT_TIMEOUT_S = 120  # per git call; in a partial clone `git show` can fetch ove
 def git(repo, *args):
     """Run git in repo and return its stdout; raise CalledProcessError on failure or TimeoutExpired."""
     return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S).stdout
+                          text=True, encoding="utf-8", errors="surrogateescape", timeout=GIT_TIMEOUT_S).stdout
 
 
 def changed_files(repo, start):
@@ -133,9 +150,10 @@ class _Lexer:
     def __init__(self, text, path):
         ext = os.path.splitext(path)[1].lower()
         self.text, self.language = text, _LANGUAGE.get(ext, "java")
-        self.tokens = _TOKENS[self.language]
-        # JSX text can hold a lone quote or a URL, which is an error or a comment anywhere else.
-        self.jsx = ext in (".jsx", ".tsx") or ext in (".js", ".mjs") and bool(re.search(r"</[\w>]|/>", text))
+        # Without JSX, "<" can't start a value in JavaScript; in plain TypeScript it starts a type.
+        self.tokens = _TOKENS["jsx" if ext in JS - {".ts", ".mts", ".cts"} else self.language]
+        if (m := _HALF_LETTER.search(text)):
+            raise _Unsure(m.start())
 
     def code(self, pos=0, close=None, depth=0):
         """Return ([(is a comment, start, end)], end) for the code from pos to the bracket `close` that
@@ -146,22 +164,12 @@ class _Lexer:
             raise _Unsure(pos)
         while (m := self.tokens.search(text, pos)):
             start, token = m.start(), m.group()
-            last = self._tail(pos, start) or last
+            last = self._tail(last, pos, start)
             pos = m.end()
-            if token == "/*":
-                pos = text.find("*/", pos) + 2
-                if pos < 2:
-                    raise _Unsure(start)
+            if token in ("/*", "//"):
+                pos = self._comment_end(start, token)
                 found.append((True, start, pos))
-            elif token == "//":
-                pos = text.find("\n", pos)
-                pos = len(text) if pos < 0 else pos
-                if self.jsx and not text[start - 1:start].isspace() \
-                        and text[text.rfind("\n", 0, start) + 1:start].strip():
-                    if text.count("`", start, pos) % 2:
-                        raise _Unsure(start)
-                    continue                         # JSX text such as https://...: the line is code
-                found.append((True, start, pos))
+                last += "\n" if text.find("\n", start, pos) >= 0 else " "
             elif token in "({":
                 brackets.append((token, last))
                 last = token
@@ -173,43 +181,122 @@ class _Lexer:
                     before = brackets.pop()[1]
                 elif close:
                     raise _Unsure(start)
-                last = ";" if token == ")" and _CONTROL.search(before) else token
+                last = ";" if token == ")" and _CONTROL.search(before.rstrip()) else token
+            elif token == "<":
+                if self._starts_element(start, last):
+                    inside, pos = self._element(start, depth)
+                    found += inside
+                    last = '"'
+                else:
+                    last += token
+            elif token == "/" and self.language == "swift":
+                self._check_swift_slash(start, last, close)
             elif token == "/":
                 end = self._regex_end(start, last)
                 last = '"' if end else "/"
                 if end:
                     found.append((False, start, end))
                     pos = end
-            else:
+            elif self.language != "csharp" or "#" not in token:
                 end = None if token.endswith("/") else self._string_end(start, token, depth)
                 if end:
                     found.append((False, start, end))
                     pos, last = end, '"'
-                elif not (self.language == "rust" and token == "'" or self.jsx and token in "\"'"):
-                    raise _Unsure(start)             # not a lifetime or JSX text: a string that never ends
+                elif not (self.language == "rust" and token == "'"):
+                    raise _Unsure(start)             # not a lifetime: a string that never ends
         if close:
             raise _Unsure(opened)
         return found, len(text)
 
-    def _tail(self, pos, end):
-        """The last characters of code between two tokens, without trailing space ("" when blank)."""
-        while end > pos and self.text[end - 1].isspace():
-            end -= 1
-        return self.text[max(pos, end - 20):end]
+    def _comment_end(self, start, token):
+        """The end of the comment that token opens at start. Raises _Unsure where comments can nest and do."""
+        text = self.text
+        if token == "//":
+            end = text.find("\n", start)
+            return len(text) if end < 0 else end
+        end = text.find("*/", start + 2) + 2
+        if end < 2 or self.language in ("rust", "kotlin", "swift") and text.find("/*", start + 2, end) >= 0:
+            raise _Unsure(start)
+        return end
+
+    def _tail(self, last, pos, end):
+        """The last characters of the code up to end, given those up to pos: spaces around line breaks dropped."""
+        lines = [line.strip() for line in self.text[pos:end].split("\n")]
+        kept = "\n".join(line for i, line in enumerate(lines) if line or i in (0, len(lines) - 1))
+        return (last.rstrip(" ") + kept if kept.startswith("\n") else last + kept)[-40:]
+
+    def _after_value(self, last):
+        """Whether the code so far ends in a value (True), where a value can start (False), or either (None)."""
+        last = last.rstrip()
+        if last.endswith("!"):                       # "a!" in TypeScript, or a "!/re/" that starts a value
+            last = last.rstrip("!").rstrip(" ")
+            return False if last.endswith("\n") else self._after_value(last)
+        if last.endswith(("++", "--")) or _PROPERTY.search(last):
+            return True
+        return None if _EITHER.search(last) else not _VALUE_BEFORE.search(last)
 
     def _regex_end(self, start, last):
-        """The end of the JavaScript regex literal at start, or None when the slash is something else."""
-        text = self.text
-        if not _REGEX_BEFORE.search(last) or last.endswith(("++", "--")) \
-                or self.jsx and (last.endswith("<") or last.endswith("}") and text.startswith("/>", start)):
-            return None                              # a division, or the slash of a JSX tag
-        m = _REGEX.match(text, start, start + MAX_REGEX)
-        if not self.jsx:
-            # After "}" either can follow; that matters only if the two are lexed differently.
-            either = last.endswith("}")
-            if either and m and _MISLEADING.search(text, start, m.end() + 1) or not either and not m:
-                raise _Unsure(start)
+        """The end of the JavaScript regex literal at start, or None when the slash is a division."""
+        after_value = self._after_value(last)
+        if after_value:
+            return None
+        m = _REGEX.match(self.text, start, start + MAX_REGEX)
+        if bool(m) == (after_value is None):         # a regex literal where either can stand, or none where one must
+            raise _Unsure(start)
         return m.end() if m else None
+
+    def _check_swift_slash(self, start, last, close):
+        """Raise _Unsure if a Swift slash can start a regex literal that hides a quote, a comment opener or,
+        in an interpolation, a bracket. Whether it does start one depends on the compiler's settings."""
+        text, before = self.text, self.text[start - 1:start]
+        if text[start + 1:start + 2].isspace() or not _VALUE_BEFORE.search(last) \
+                and (before.isalnum() or before and before in "_)]\"`"):
+            return                                   # a division
+        end = text.find("\n", start, start + MAX_REGEX)
+        if end < 0 and len(text) <= start + MAX_REGEX:
+            end = len(text)
+        end = text.rfind("/", start + 1, end) if end >= 0 else start + MAX_REGEX
+        if end >= 0 and (close or _MISLEADING.search(text, start, end + 2)):
+            raise _Unsure(start)
+
+    def _starts_element(self, start, last):
+        """Whether the "<" at start opens a JSX element rather than compares or holds a type."""
+        last = last.rstrip()
+        if last.endswith("}") and _TAG.match(self.text, start):
+            raise _Unsure(start)
+        return not last.endswith("<") and not self._after_value(last) and not _GENERIC.match(self.text, start)
+
+    def _element(self, start, depth):
+        """Return (what code() finds, end) for the JSX element at start. Its text is code to compare,
+        whatever quotes and slashes it holds."""
+        text, found, opened, pos = self.text, [], 0, start
+        while True:
+            tag = _TAG.match(text, pos)
+            if not tag:
+                raise _Unsure(pos)
+            pos, mark = tag.end(), ""
+            while not mark.endswith(">"):
+                m = _IN_TAG.search(text, pos)
+                if not m or m.group() in ("<", '"', "'", "}"):
+                    raise _Unsure(m.start() if m else start)
+                pos, mark = m.end(), m.group()
+                if mark == "{":
+                    inside, pos = self.code(pos, "}", depth + 1)
+                    found += inside
+                elif mark in ("/*", "//"):
+                    pos = self._comment_end(m.start(), mark)
+                    found.append((True, m.start(), pos))
+                elif mark[0] in "\"'":
+                    found.append((False, m.start(), pos))
+            opened += -1 if tag.group(1) else mark == ">"
+            if opened <= 0:
+                return found, pos
+            while (m := _TEXT_END.search(text, pos)) and m.group() == "{":
+                inside, pos = self.code(m.end(), "}", depth + 1)
+                found += inside
+            if not m or m.group() != "<":            # JSX text can't hold "}" or ">"
+                raise _Unsure(m.start() if m else start)
+            pos = m.start()
 
     def _string_end(self, start, token, depth):
         """The end of the string or character literal at start, or None when it never ends."""
@@ -225,10 +312,9 @@ class _Lexer:
             pattern = _literal("`", lines=True)
         elif language == "js" and token == "`":
             pattern = _literal("`", _ESCAPE, r"\$\{", lines=True)
-        elif language == "kotlin" and len(token) == 3:
-            pattern = _literal('"{3,}', None, r"\$\{", lines=True)
-        elif language == "kotlin" and token == '"':
-            pattern = _literal('"', _ESCAPE, r"\$\{")
+        elif language == "kotlin" and token.endswith('"'):
+            block, hole = token.endswith('"""'), r"\$" * (token.count("$") or 1) + r"\{"
+            pattern = _literal('"{3,}' if block else '"', None if block else _ESCAPE, hole, lines=block)
         elif token == "`":                           # a quoted name in Kotlin or Swift
             pattern = _literal("`")
         elif language == "swift":
@@ -260,26 +346,48 @@ class _Lexer:
 
 
 def split_c_like(text, path):
-    """Return (code lines as (line number, normalised text), directive comments) of a C-like file.
+    """Return (code lines as (line number, normalised text), directive comments as (text, position)) of
+    a C-like file.
 
     Literals are kept verbatim (their whitespace protected from normalisation); comments are
     dropped but keep their line breaks, so line numbers still match the file. Raises _Unsure where a
     string can't be told from a comment.
     """
-    directives, pieces, pos = [], [], 0
+    directives, pieces, pos, seen, line = [], [], 0, 0, 0
     for is_comment, start, end in _Lexer(text, path).code()[0]:
-        pieces.append(text[pos:start])
         token = text[start:end]
-        if is_comment:
-            if DIRECTIVE.search(token):
-                directives.append(" ".join(token.split()))
-            pieces.append("\n" * token.count("\n"))
-        else:                                        # a blank line in a string is kept too
-            pieces.append(token.replace(" ", "\x01").replace("\t", "\x02").replace("\n", "\x03\n"))
+        first = line + text.count("\n", pos, start)
+        line = first + token.count("\n")
+        pieces += [text[pos:start], "\n" * (line - first) if is_comment else  # a blank line in a string is kept too
+                   token.replace(" ", "\x01").replace("\t", "\x02").replace("\n", "\x03\n")]
+        seen += sum(map(_size, pieces[-2:]))
+        if is_comment and DIRECTIVE.search(token):
+            directives.append((" ".join(token.split()), seen, first, line))
         pos = end
     pieces.append(text[pos:])
     code = "".join(pieces).split("\n")
-    return [(n, " ".join(line.split())) for n, line in enumerate(code, 1) if line.strip()], directives
+    above = [*itertools.accumulate(map(_size, code), initial=0), 0]  # how much code stands above each line
+    return [(n, " ".join(line.split())) for n, line in enumerate(code, 1) if line.strip()], \
+        [(token, _position(token, seen, seen > above[first], seen < above[last + 1], above[last + 1] < above[last + 2]))
+         for token, seen, first, last in directives]
+
+
+def _size(code):
+    """The number of characters that are not white space."""
+    return sum(map(len, code.split()))
+
+
+def _position(token, seen, before, after, next_line):
+    """Where a directive stands: how much code comes before it, whether its own line holds code before and
+    after it, and, for one that reaches only a line down, whether the next line holds code."""
+    return seen, before, after, next_line and bool(NEXT_LINE.search(token))
+
+
+def _directive_problems(old, new, same_code):
+    """Compare two lists of (directive, position); positions only mean something in the same code."""
+    if [token for token, _ in old] != [token for token, _ in new]:
+        return ["a tool directive comment changed"]
+    return ["a tool directive comment moved to other code"] if same_code and old != new else []
 
 
 def _unsure(text, error):
@@ -298,11 +406,35 @@ def _strip_docstrings(tree):
 
 
 def python_shape(text):
-    """Return (syntax tree without docstrings, directive comments) of Python source."""
-    tree = ast.parse(text)
-    directives = [tok.string for tok in tokenize.generate_tokens(io.StringIO(text).readline)
-                  if tok.type == tokenize.COMMENT and DIRECTIVE.search(tok.string)]
-    return _strip_docstrings(tree), directives
+    """Return (syntax tree without docstrings, directive comments as (text, position)) of Python source.
+
+    Python gets the bytes, so that it reads them in the encoding the file declares.
+    """
+    data = text.encode("utf-8", "surrogateescape")
+    tree = ast.parse(data)
+    directives, code_lines = [], set()
+    before, code_end = 0, 0  # the tokens before this logical line, and the last line that holds a token
+    logical = []             # this logical line; one that is only a docstring may come and go, so it doesn't count
+    for tok in tokenize.tokenize(io.BytesIO(data).readline):
+        if tok.type == tokenize.COMMENT:
+            if DIRECTIVE.search(tok.string):
+                directives.append((tok.string, before + len(logical), code_end == tok.start[0], tok.start[0]))
+        elif tok.type == tokenize.NEWLINE:
+            if any(t.type != tokenize.STRING for t in logical):
+                before += len(logical)
+                code_lines.update(t.start[0] for t in logical)
+            logical = []
+        elif tok.type not in (tokenize.NL, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING, tokenize.ENDMARKER):
+            logical.append(tok)
+            code_end = tok.end[0]
+    return _strip_docstrings(tree), \
+        [(token, _position(token, seen, trailing, False, line + 1 in code_lines))
+         for token, seen, trailing, line in directives]
+
+
+def _printable(text):
+    """The text with bytes that are not UTF-8 shown as escapes; print can't write them."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def _shown(line):
@@ -311,15 +443,15 @@ def _shown(line):
 
 def compare(path, old, new):
     """Return a list of problems where new differs from old outside comments."""
+    if re.match(r"#!\s*/", old) and not new.startswith("#!"):
+        return ["the #! line is no longer the first line"]
     if kind(path) == "python":
         try:
             old_shape, new_shape = python_shape(old), python_shape(new)
         except (SyntaxError, ValueError, tokenize.TokenError) as e:
             return [f"does not parse ({e.__class__.__name__}); check it by eye"]
         problems = [] if old_shape[0] == new_shape[0] else ["code changed (syntax tree differs)"]
-        if old_shape[1] != new_shape[1]:
-            problems.append("a tool directive comment changed")
-        return problems
+        return problems + _directive_problems(old_shape[1], new_shape[1], not problems)
     if path.endswith(".go") and re.search(r'^import\s+"C"', old, re.M) and old != new:
         return ['cgo file: the comment above import "C" is C code; check it by eye']
     sides = []
@@ -338,9 +470,7 @@ def compare(path, old, new):
     else:
         if len(old_lines) > len(new_code):
             problems.append(f"code removed: {_shown(old_lines[len(new_code)])}")
-    if old_dir != new_dir:
-        problems.append("a tool directive comment changed")
-    return problems
+    return problems + _directive_problems(old_dir, new_dir, not problems)
 
 
 def check_new(path, text):
@@ -372,7 +502,7 @@ def check(repo, start):
         elif not kind(path) and os.path.basename(path) not in PACKAGE_DOC:
             failures.append(f"{path}: not a supported source file")
         else:
-            with open(os.path.join(repo, path), encoding="utf-8", errors="replace") as f:
+            with open(os.path.join(repo, path), encoding="utf-8", errors="surrogateescape") as f:
                 new = f.read().replace("\r\n", "\n")
             if status == "A":
                 problems = check_new(path, new)
@@ -396,7 +526,7 @@ def main(argv):
         repo = git(args.repo, "rev-parse", "--show-toplevel").strip()
         git(repo, "rev-parse", "--verify", "--quiet", f"{args.start}^{{commit}}")
     except subprocess.CalledProcessError as e:
-        print(f"error: {e.stderr.strip() or 'not a commit: ' + args.start}", file=sys.stderr)
+        print(f"error: {_printable(e.stderr.strip() or 'not a commit: ' + args.start)}", file=sys.stderr)
         return 2
     except subprocess.TimeoutExpired:
         print(f"error: git did not answer within {GIT_TIMEOUT_S}s", file=sys.stderr)
@@ -409,12 +539,12 @@ def main(argv):
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
         # An error, not a verdict: exit 2, so a caller never reads a crash (exit 1) as FAIL or retries it as one.
         reason = (e.stderr or "").strip() if isinstance(e, subprocess.CalledProcessError) else str(e)
-        print(f"error: could not check the changes: {reason or e}", file=sys.stderr)
+        print(f"error: could not check the changes: {_printable(reason or str(e))}", file=sys.stderr)
         return 2
     for path in others:
-        print(f"NOTE {path}: untracked and not source, so not checked; leave it out of the commit")
+        print(f"NOTE {_printable(path)}: untracked and not source, so not checked; leave it out of the commit")
     for failure in failures:
-        print(f"FAIL {failure}")
+        print(f"FAIL {_printable(failure)}")
     if failures:
         print(f"COMMENT-ONLY CHECK: FAIL ({len(failures)} problems in {count} files)")
         return 1
