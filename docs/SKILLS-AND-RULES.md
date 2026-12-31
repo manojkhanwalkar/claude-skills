@@ -289,7 +289,7 @@ The skills are held to the same process they enforce.
 | A validator in CI | `tools/validate_skills.py` checks each skill's frontmatter and description length, that links and bundled paths resolve, that the README lists the skill and has a change-log row for it, and that no private project name slips into a tracked file. |
 | Plugin validation | CI runs `claude plugin validate --strict .` with a Claude Code CLI pinned by version and checksum. |
 | Versioning | A PR that changes what the plugin ships raises `version` in `.claude-plugin/plugin.json`, so `claude plugin update` picks it up; CI fails one that forgets. `README.md`, `docs/`, `tools/` (except `tools/skills-index.json` and `tools/skill_index.py`, which the category plugins are built from) and `.github/` are exempt. |
-| Script tests | Every bundled script's unit tests run under a 95% coverage gate. |
+| Script tests | Every bundled script's unit tests run under a 95% coverage gate, for the total and for each file. |
 | Security scanning | CodeQL, dependency review and Gitleaks on each PR, plus a weekly scan of the whole history. |
 
 **The November 2026 review series.** In [#37](https://github.com/manojkhanwalkar/claude-skills/pull/37) to [#64](https://github.com/manojkhanwalkar/claude-skills/pull/64), every skill was reviewed in its own PR: callers and callees agreed on contracts and return formats, every reviewer adopted one severity scale and one set of limits, stale versions and standards were refreshed, and the 27 descriptions were cut from about 26,000 characters of the skill listing to under 11,000.
