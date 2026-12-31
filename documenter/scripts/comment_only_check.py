@@ -10,6 +10,8 @@ with its START version:
   * Python: the syntax trees must match once module, class and function docstrings are removed.
   * Every language: tool directives written as comments (//go:build, @ts-ignore, eslint-disable,
     # noqa, # type: ignore, /// <reference>, ...) must not change, since they are code to a tool.
+  * A file's mode must not change, and where the lexer can't tell a string from a comment the file
+    fails with "check it by eye".
   * A new file passes only as a package doc file (package-info.java, doc.go) holding comments
     and its package clause. A renamed, deleted or unsupported file fails.
 Prints one FAIL line per problem, then a summary line. Exit 0 on PASS, 1 on FAIL, 2 on bad usage or when git fails or times out.
@@ -17,6 +19,7 @@ Stdlib only.
 """
 import argparse
 import ast
+import functools
 import io
 import os
 import re
@@ -30,24 +33,28 @@ PYTHON = {".py", ".pyi"}
 PACKAGE_DOC = {"package-info.java": re.compile(r"package\s+[\w.]+\s*;"),
                "doc.go": re.compile(r"package\s+\w+")}
 
-_STRINGS = (r'"""[\s\S]*?"""'              # Java/Kotlin/Swift text blocks, C# raw strings
-            r'|"(?:\\.|[^"\\\n])*"'
-            r'|`(?:\\.|[^`\\])*`')          # Go raw strings, JS template literals
-_COMMENT = r"(?P<c>/\*[\s\S]*?\*/|//[^\n]*)"
-_LEXER = {
-    # Rust uses ' for lifetimes too, so only a short literal counts as a char there.
-    ".rs": re.compile(_COMMENT + r'|(?P<s>b?r(?P<h>#*)"[\s\S]*?"(?P=h)|' + _STRINGS
-                      + r"|'(?:\\.{1,10}|[^'\\\n])')"),
-    ".cs": re.compile(_COMMENT + r'|(?P<s>@"(?:""|[^"])*"|' + _STRINGS + r"|'(?:\\.|[^'\\\n])*')"),
-    ".swift": re.compile(_COMMENT + r'|(?P<s>(?P<h>#+)"[\s\S]*?"(?P=h)|' + _STRINGS + r")"),
-    # JavaScript family: a regex literal candidate; split_c_like checks it isn't a division.
-    "js": re.compile(_COMMENT + r"|(?P<s>" + _STRINGS + r"|'(?:\\.|[^'\\\n])*')"
-                     r"|(?P<r>/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/)"),
-    "other": re.compile(_COMMENT + r"|(?P<s>" + _STRINGS + r"|'(?:\\.|[^'\\\n])*')"),
-}
 JS = {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
+_LANGUAGE = {**dict.fromkeys(JS, "js"), ".kt": "kotlin", ".kts": "kotlin", ".go": "go", ".rs": "rust",
+             ".cs": "csharp", ".swift": "swift", ".java": "java"}
+# What can start a comment, a literal or, in languages with interpolation or regex literals, a bracket pair.
+_TOKENS = {
+    "java": re.compile(r"""/\*|//|"{3}|["']"""),
+    "go": re.compile(r"""/\*|//|["'`]"""),
+    "rust": re.compile(r"""/\*|//|(?<!\w)[bc]?r#*"|["']"""),
+    "kotlin": re.compile(r"""/\*|//|[(){}]|"{3}|["'`]"""),
+    "swift": re.compile(r"""/\*|//|[(){}]|(?<!#)#+/|(?<!#)#*"(?:"")?|`"""),
+    "csharp": re.compile(r"""/\*|//|[(){}]|(?<![$@"])[$@]*"+|'"""),
+    "js": re.compile(r"""/\*|//|[(){}]|["'`]|/"""),
+}
+_ESCAPE = r"\\[\s\S]"
+_RUST_CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F_]{1,8}\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'")  # else a lifetime
+_REGEX = re.compile(r"/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/")
 _REGEX_BEFORE = re.compile(r"(?:^|[(,=:\[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|"
                            r"void|yield|await|delete|throw|new))\s*$")
+_CONTROL = re.compile(r"(?<![.\w$])(?:if|while|for|with|for\s+await)$")  # "if (x) /re/": not a division
+_MISLEADING = re.compile(r"[\"'`]|//|/\*")
+MAX_REGEX = 2000  # characters; a bound keeps the check linear
+MAX_NESTING = 40  # strings inside interpolations inside strings
 DIRECTIVE = re.compile(
     r"^(?:#!|//go:|//line |//export |//extern |//\s*\+[\w./-]+|///\s*<(?:reference|amd)"
     r"|//\s*#(?:region|endregion)|(?:/\*|//)\s*(?:eslint|global|jshint)\b)"
@@ -55,6 +62,7 @@ DIRECTIVE = re.compile(
     r"|webpack[A-Z]\w*\s*:|[@#]__PURE__|istanbul ignore|c8 ignore|NOSONAR|NOPMD|noinspection"
     r"|ReSharper|CHECKSTYLE|@formatter:|nolint|noqa|type:\s*ignore|pragma:|fmt:\s*(?:off|on|skip)"
     r"|pylint:|mypy:|pyright:|isort:|biome-ignore|tslint:|deno-lint-ignore|-\*-\s*coding"
+    r"|\bnosemgrep\b|\bnosec\b|gitleaks:allow|\bcodeql\s*\[|\blgtm\b|v8 ignore|spotless:(?:off|on)|^#\s*type:"
     r"|swiftlint:|@jsx|@flow\b|NON-NLS|@vite-ignore"
     r"|@(?:Router|Param|Success|Failure|Summary|Description|Tags|Accept|Produce|Security|ID)\b")
 
@@ -73,16 +81,18 @@ def changed_files(repo, start):
 
     Untracked source and package doc files count as added ('A'); other untracked files (local
     settings, build output not ignored) are returned apart, since the clean-tree rule allows them.
+    A modified file whose mode changed has the status 'mode OLD to NEW'.
     """
-    out = git(repo, "diff", "--name-status", "-z", "-M", start).split("\0")
+    out = git(repo, "diff", "--raw", "-z", "-M", start).split("\0")
     changes, i = [], 0
     while i < len(out) - 1:
-        status = out[i]
+        old_mode, new_mode, _, _, status = out[i].lstrip(":").split(" ")
         if status[0] in "RC":
             changes.append((status[0], out[i + 2], out[i + 1]))
             i += 3
         else:
-            changes.append((status[0], out[i + 1], None))
+            moded = status == "M" and old_mode != new_mode
+            changes.append((f"mode {old_mode} to {new_mode}" if moded else status[0], out[i + 1], None))
             i += 2
     others = []
     for path in filter(None, git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0")):
@@ -99,41 +109,182 @@ def kind(path):
     return "c" if ext in C_LIKE else "python" if ext in PYTHON else None
 
 
-def _lexer(path):
-    ext = os.path.splitext(path)[1].lower()
-    return _LEXER.get(ext) or _LEXER["js" if ext in JS else "other"]
+class _Unsure(Exception):
+    """The lexer can't tell what is a string, a comment or a regex literal; args[0] is the offset."""
+
+
+@functools.lru_cache(maxsize=None)
+def _literal(end, escape=None, hole=None, lines=False):
+    """The pattern for what matters inside a literal: an escape, an interpolation hole, its end, and a
+    line break where the literal can't hold one."""
+    parts = [escape] if escape else []
+    parts += [f"(?P<hole>{hole})"] if hole else []
+    parts += [f"(?P<end>{end})"] + ([] if lines else [r"(?P<broken>\n)"])
+    return re.compile("|".join(parts))
+
+
+class _Lexer:
+    """Finds the comments and literals of one C-like file, in one pass from left to right.
+
+    Interpolated code (`${...}`, `\\(...)`, `{...}` in C#) is lexed as code, so a string or a regex literal
+    inside it can't end the outer string early.
+    """
+
+    def __init__(self, text, path):
+        ext = os.path.splitext(path)[1].lower()
+        self.text, self.language = text, _LANGUAGE.get(ext, "java")
+        self.tokens = _TOKENS[self.language]
+        # JSX text can hold a lone quote or a URL, which is an error or a comment anywhere else.
+        self.jsx = ext in (".jsx", ".tsx") or ext in (".js", ".mjs") and bool(re.search(r"</[\w>]|/>", text))
+
+    def code(self, pos=0, close=None, depth=0):
+        """Return ([(is a comment, start, end)], end) for the code from pos to the bracket `close` that
+        ends an interpolation, or to the end of the text. Raises _Unsure rather than guess."""
+        text, found, brackets, opened = self.text, [], [], pos
+        last = ""  # the end of the code so far, for telling a regex literal from a division
+        if depth > MAX_NESTING:
+            raise _Unsure(pos)
+        while (m := self.tokens.search(text, pos)):
+            start, token = m.start(), m.group()
+            last = self._tail(pos, start) or last
+            pos = m.end()
+            if token == "/*":
+                pos = text.find("*/", pos) + 2
+                if pos < 2:
+                    raise _Unsure(start)
+                found.append((True, start, pos))
+            elif token == "//":
+                pos = text.find("\n", pos)
+                pos = len(text) if pos < 0 else pos
+                if self.jsx and not text[start - 1:start].isspace() \
+                        and text[text.rfind("\n", 0, start) + 1:start].strip():
+                    if text.count("`", start, pos) % 2:
+                        raise _Unsure(start)
+                    continue                         # JSX text such as https://...: the line is code
+                found.append((True, start, pos))
+            elif token in "({":
+                brackets.append((token, last))
+                last = token
+            elif token in ")}":
+                if token == close and not brackets:
+                    return found, pos
+                before = ""
+                if brackets and brackets[-1][0] == "({"[")}".index(token)]:
+                    before = brackets.pop()[1]
+                elif close:
+                    raise _Unsure(start)
+                last = ";" if token == ")" and _CONTROL.search(before) else token
+            elif token == "/":
+                end = self._regex_end(start, last)
+                last = '"' if end else "/"
+                if end:
+                    found.append((False, start, end))
+                    pos = end
+            else:
+                end = None if token.endswith("/") else self._string_end(start, token, depth)
+                if end:
+                    found.append((False, start, end))
+                    pos, last = end, '"'
+                elif not (self.language == "rust" and token == "'" or self.jsx and token in "\"'"):
+                    raise _Unsure(start)             # not a lifetime or JSX text: a string that never ends
+        if close:
+            raise _Unsure(opened)
+        return found, len(text)
+
+    def _tail(self, pos, end):
+        """The last characters of code between two tokens, without trailing space ("" when blank)."""
+        while end > pos and self.text[end - 1].isspace():
+            end -= 1
+        return self.text[max(pos, end - 20):end]
+
+    def _regex_end(self, start, last):
+        """The end of the JavaScript regex literal at start, or None when the slash is something else."""
+        text = self.text
+        if not _REGEX_BEFORE.search(last) or last.endswith(("++", "--")) \
+                or self.jsx and (last.endswith("<") or last.endswith("}") and text.startswith("/>", start)):
+            return None                              # a division, or the slash of a JSX tag
+        m = _REGEX.match(text, start, start + MAX_REGEX)
+        if not self.jsx:
+            # After "}" either can follow; that matters only if the two are lexed differently.
+            either = last.endswith("}")
+            if either and m and _MISLEADING.search(text, start, m.end() + 1) or not either and not m:
+                raise _Unsure(start)
+        return m.end() if m else None
+
+    def _string_end(self, start, token, depth):
+        """The end of the string or character literal at start, or None when it never ends."""
+        after, language, close = start + len(token), self.language, "}"
+        if language == "rust" and token == "'":
+            m = _RUST_CHAR.match(self.text, start)
+            return m.end() if m else None
+        if language == "rust" and "r" in token:
+            pattern = _literal('"' + token[token.index("r") + 1:-1], lines=True)
+        elif language == "rust" or language == "java" and len(token) == 3:
+            pattern = _literal(token, _ESCAPE, lines=True)
+        elif language == "go" and token == "`":
+            pattern = _literal("`", lines=True)
+        elif language == "js" and token == "`":
+            pattern = _literal("`", _ESCAPE, r"\$\{", lines=True)
+        elif language == "kotlin" and len(token) == 3:
+            pattern = _literal('"{3,}', None, r"\$\{", lines=True)
+        elif language == "kotlin" and token == '"':
+            pattern = _literal('"', _ESCAPE, r"\$\{")
+        elif token == "`":                           # a quoted name in Kotlin or Swift
+            pattern = _literal("`")
+        elif language == "swift":
+            hashes, close = token.count("#"), ")"
+            block = token.endswith('"""') and (not hashes or self.text.startswith("\n", after))
+            after = after if block else start + hashes + 1
+            slash = r"\\" + "#" * hashes
+            pattern = _literal(('"""' if block else '"') + "#" * hashes, slash + r"(?!\()[\s\S]",
+                               slash + r"\(", lines=block)
+        elif language == "csharp" and token != "'":
+            prefix = token.rstrip('"')
+            quotes, holes = len(token) - len(prefix), prefix.count("$")
+            if quotes >= 3 and "@" not in prefix:    # a raw string
+                pattern = _literal('"{%d,}' % quotes, None, r"\{" * holes + r"(?!\{)" if holes else None, lines=True)
+            else:
+                after = start + len(prefix) + 1
+                verbatim = "@" in prefix
+                pattern = _literal('"', ('""' if verbatim else _ESCAPE) + (r"|\{\{" if holes else ""),
+                                   r"\{" if holes else None, lines=verbatim)
+        else:
+            pattern = _literal(token, _ESCAPE)
+        while (m := pattern.search(self.text, after)):
+            if m.lastgroup == "end":
+                return m.end()
+            if m.lastgroup == "broken":
+                return None
+            after = self.code(m.end(), close, depth + 1)[1] if m.lastgroup == "hole" else m.end()
+        return None
 
 
 def split_c_like(text, path):
     """Return (code lines as (line number, normalised text), directive comments) of a C-like file.
 
-    String literals are kept verbatim (their whitespace protected from normalisation); comments
-    are dropped but keep their line breaks, so line numbers still match the file.
+    Literals are kept verbatim (their whitespace protected from normalisation); comments are
+    dropped but keep their line breaks, so line numbers still match the file. Raises _Unsure where a
+    string can't be told from a comment.
     """
-    lexer, jsx = _lexer(path), path.lower().endswith((".jsx", ".tsx"))
-    directives, pieces, pos, scan = [], [], 0, 0
-    while (m := lexer.search(text, scan)):
-        before = text[pos:m.start()]
-        comment = m.group("c")
-        if m.lastgroup == "r" and not _REGEX_BEFORE.search("".join(pieces[-1:]) + before):
-            scan = m.start() + 1                 # a division, not a regex literal
-            continue
-        if comment and jsx and comment.startswith("//") \
-                and text[text.rfind("\n", 0, m.start()) + 1:m.start()].strip() \
-                and not text[m.start() - 1].isspace():
-            scan = m.end()                       # JSX text such as https://...: the line is code
-            continue
-        pieces.append(before)
-        if comment:
-            if DIRECTIVE.search(comment):
-                directives.append(" ".join(comment.split()))
-            pieces.append("\n" * comment.count("\n"))
-        else:                                    # a string or regex literal: protect its spaces
-            pieces.append(m.group().replace(" ", "\x01").replace("\t", "\x02"))
-        pos = scan = m.end()
+    directives, pieces, pos = [], [], 0
+    for is_comment, start, end in _Lexer(text, path).code()[0]:
+        pieces.append(text[pos:start])
+        token = text[start:end]
+        if is_comment:
+            if DIRECTIVE.search(token):
+                directives.append(" ".join(token.split()))
+            pieces.append("\n" * token.count("\n"))
+        else:                                        # a blank line in a string is kept too
+            pieces.append(token.replace(" ", "\x01").replace("\t", "\x02").replace("\n", "\x03\n"))
+        pos = end
     pieces.append(text[pos:])
     code = "".join(pieces).split("\n")
     return [(n, " ".join(line.split())) for n, line in enumerate(code, 1) if line.strip()], directives
+
+
+def _unsure(text, error):
+    line = text.count("\n", 0, error.args[0]) + 1
+    return f"line {line}: can't tell strings from comments here; check it by eye"
 
 
 def _strip_docstrings(tree):
@@ -155,7 +306,7 @@ def python_shape(text):
 
 
 def _shown(line):
-    return line.replace("\x01", " ").replace("\x02", "\t")[:80]
+    return line.replace("\x01", " ").replace("\x02", "\t").replace("\x03", "")[:80]
 
 
 def compare(path, old, new):
@@ -171,7 +322,13 @@ def compare(path, old, new):
         return problems
     if path.endswith(".go") and re.search(r'^import\s+"C"', old, re.M) and old != new:
         return ['cgo file: the comment above import "C" is C code; check it by eye']
-    (old_code, old_dir), (new_code, new_dir) = split_c_like(old, path), split_c_like(new, path)
+    sides = []
+    for text in (old, new):
+        try:
+            sides.append(split_c_like(text, path))
+        except _Unsure as error:
+            return [_unsure(text, error)]
+    (old_code, old_dir), (new_code, new_dir) = sides
     problems = []
     old_lines = [t for _, t in old_code]
     for i, (n, line) in enumerate(new_code):
@@ -191,7 +348,10 @@ def check_new(path, text):
     rule = PACKAGE_DOC.get(os.path.basename(path))
     if not rule:
         return ["new file; this skill only edits comments in existing files"]
-    code, directives = split_c_like(text, path)
+    try:
+        code, directives = split_c_like(text, path)
+    except _Unsure as error:
+        return [_unsure(text, error)]
     if len(code) != 1 or not rule.fullmatch(code[0][1]) or directives:
         return ["new package doc file holds more than comments and its package clause"]
     return []
@@ -205,6 +365,8 @@ def check(repo, start):
             failures.append(f"{path}: renamed from {old_path}; this skill never moves files")
         elif status == "D":
             failures.append(f"{path}: deleted")
+        elif status.startswith("mode"):
+            failures.append(f"{path}: file {status}; this skill only edits comments")
         elif status not in "AM":
             failures.append(f"{path}: changed in an unexpected way (git status {status})")
         elif not kind(path) and os.path.basename(path) not in PACKAGE_DOC:

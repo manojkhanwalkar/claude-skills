@@ -156,6 +156,95 @@ class CLikeTest(RepoTest):
         self.assertEqual(self.failures({"A.cs": old}, {"A.cs": "/// <summary>A.</summary>\r\n" + old}), [])
 
 
+class LexerTest(unittest.TestCase):
+    """Strings inside strings, and the places where a quote or a slash could be more than one thing."""
+
+    # (file, code whose last run(1) or name follows a string that holds a comment opener)
+    TRICKY = [
+        ("a.ts", 'const a = `<a href="${u ? `https://x/${id}` : ""}">`; run(1);\n'),
+        ("b.js", 'const m = `${ok ? `//${host}/a` : ""}`; run(1);\n'),
+        ("c.js", 'const m = `${s.replace(/["`]/g, `//`)} ${{a: "}"}.a}`; run(1);\n'),
+        ("d.js", 'if (x) /["]/.test(s); y("//"); run(1);\n'),
+        ("e.js", 'const s = "one \\\n // two"; run(1);\n'),
+        ("f.jsx", "const P = () => <p a={b} />; // don't\nconst Q = <i>Don't</i>; const u = `//x`; run(1);\n"),
+        ("g.js", 'const h = "<b></b>".replace(/>/g, "&gt;").replace(/"/g, "//"); run(1);\n'),
+        ("a.go", "p := `C:\\`; q := `http://x/1`; run(1)\n"),
+        ("a.kt", 'val s = "${f("http://x")}"; run(1)\n'),
+        ("b.kt", 'val s = """${f("http://x")} \\"""; val `a // b` = \'"\'; run(1)\n'),
+        ("a.swift", 'let s = "\\(f("http://x"))"; run(1)\n'),
+        ("b.swift", 'let s = #"\\ \\#(f("//")) "\\"#; let t = #"""#; let u = "//"; run(1)\n'),
+        ("c.swift", 'let s = """\n  " // \\(f(")")) \\"""\n  """; run(1)\n'),
+        ("a.cs", 'var p = @$"C:\\"; var u = "http://x"; Run(1);\n'),
+        ("b.cs", 'var p = $"{{ {f("//")} }}"; var q = $@"""{f("//")}\\"; Run(1);\n'),
+        ("c.cs", 'var p = $$"""{"a": "{{f("//")}}"}"""; var q = """a "" // """; Run(1);\n'),
+        ("a.rs", "let s = \"one\n // two\"; let c = '\\''; let d = b'\"'; let r = br#\"//\"\"#; run(1);\n"),
+        ("A.java", 'String s = """\n  \\""" // x\n  """; char c = \'"\'; run(1);\n'),
+    ]
+
+    def test_code_after_a_tricky_string_is_compared(self):
+        for path, old in self.TRICKY:
+            with self.subTest(path=path):
+                self.assertEqual(len(c.compare(path, old, old.replace("un(1)", "un(2)"))), 1)
+                self.assertIn("code changed", c.compare(path, old, old.replace("un(1)", "un(2)"))[0])
+
+    def test_comments_around_a_tricky_string_may_change(self):
+        for path, old in self.TRICKY:
+            with self.subTest(path=path):
+                self.assertEqual(c.compare(path, old, "/** Why. */\n" + old[:-1] + " // because\n"), [])
+
+    def test_a_change_inside_a_nested_string_is_code(self):
+        old = self.TRICKY[0][1]
+        self.assertEqual(len(c.compare("a.ts", old, old.replace("${id}", "${secret}"))), 1)
+        old = 'const s = `a ${b /* why */} c`;\n'  # a comment in an interpolation is part of the string
+        self.assertEqual(len(c.compare("a.ts", old, old.replace("why", "how"))), 1)
+
+    def test_a_blank_line_in_a_string_is_code(self):
+        self.assertEqual(len(c.compare("A.java", 'x("""\n  a\n  b""");\n', 'x("""\n  a\n\n  b""");\n')), 1)
+
+    def test_an_unsure_reading_fails_and_says_so(self):
+        cases = [("a.js", "/* never closed\nrun(1);\n"), ("a.ts", "const a = 'never closed;\nrun(1);\n"),
+                 ("a.ts", "const a = `never ${closed;\n"), ("a.ts", "const a = `${(b}`;\n"),
+                 ("a.js", 'const a = {} / 2 + "a/b";\n'), ("a.js", "x = /never closed\n"),
+                 ("a.swift", "let r = #/a\"b/#\n"), ("a.tsx", "const a = <p>x://y `</p>;\n"),
+                 ("a.js", "`${" * 60 + "1" + "}`" * 60 + "\n")]
+        for path, text in cases:
+            with self.subTest(path=path, text=text[:30]):
+                (problem,) = c.compare(path, "\n" + text, "\n// new\n" + text)
+                self.assertRegex(problem, r"line \d+: can't tell strings from comments here; check it by eye")
+        (problem,) = c.compare("a.js", "run(1);\n", "run(1); /* open\n")
+        self.assertIn("line 1: can't tell", problem)
+        self.assertIn("can't tell", c.check_new("doc.go", "package p /* open\n")[0])
+
+    def test_a_slash_after_a_value_is_a_division(self):
+        for code in ("const e = (f) / 2 + g / 3;", 'x = a[0] / 2 + "//" + b / 2;', "y = i++ / 2;",
+                     'z = (a) / "x".length / 2;'):
+            with self.subTest(code=code):
+                self.assertEqual(c.compare("a.js", code + "\n", code + " // note\n"), [])
+                self.assertEqual(len(c.compare("a.js", code + "\n", code.replace("2", "4") + "\n")), 1)
+
+    def test_dense_code_is_linear(self):
+        # Compare growth in CPU time (a busy machine changes wall-clock time): 4x the input is about 4x the
+        # time when linear, 16x when quadratic.
+        import time
+
+        def cost(path, unit, n):
+            best = float("inf")
+            for _ in range(3):
+                start = time.process_time()
+                try:
+                    c.split_c_like("x = " + unit * n, path)
+                except c._Unsure:
+                    pass
+                best = min(best, time.process_time() - start)
+            return best
+
+        for path, unit in (("a.js", "a / b + "), ("a.js", "(a) / 2 * "), ("a.js", "[/["), ("a.jsx", "[/["),
+                           ("a.jsx", "x://y\n"), ("a.ts", "`${"), ("a.ts", "`${a}` + "), ("a.kt", '"${"a"}" + '),
+                           ("a.swift", "#"), ("a.cs", "$@"), ("a.rs", "'a "), ("A.java", "/*")):
+            with self.subTest(path=path, unit=unit):
+                self.assertLess(cost(path, unit, 4_000), 8 * cost(path, unit, 1_000) + 0.05)
+
+
 class PythonTest(RepoTest):
     def test_docstrings_and_comments_pass(self):
         new = ('"""Module."""\nimport os  # noqa: F401\n\n\ndef f(x):\n    """Add one."""\n'
@@ -176,6 +265,23 @@ class PythonTest(RepoTest):
         old = "import os  # pylint: disable=unused-import\n"
         fails = self.failures({"m.py": old}, {"m.py": old.replace("unused-import", "all")})
         self.assertEqual(fails, ["m.py: a tool directive comment changed"])
+
+    def test_a_type_comment_is_a_directive(self):
+        old = "x = []  # type: list[int]\n"
+        fails = self.failures({"m.py": old}, {"m.py": old.replace("int", "str")})
+        self.assertEqual(fails, ["m.py: a tool directive comment changed"])
+
+    def test_scanner_and_coverage_switches_are_directives(self):
+        for comment in ("// nosemgrep", "// nosemgrep: rule.id", "// gitleaks:allow", "// codeql[js/sql-injection]",
+                        "// lgtm[js/xss]", "/* v8 ignore next */", "// spotless:off", "// spotless:on"):
+            with self.subTest(comment=comment):
+                self.assertEqual(c.compare("a.js", "run(1);\n", f"run(1); {comment}\n"),
+                                 ["a tool directive comment changed"])
+        for comment in ("# nosec", "# nosec B602", "# nosemgrep"):
+            with self.subTest(comment=comment):
+                self.assertEqual(c.compare("a.py", "run(1)\n", f"run(1)  {comment}\n"),
+                                 ["a tool directive comment changed"])
+        self.assertEqual(c.compare("a.js", "run(1);\n", "run(1); // type: a nanosecond\n"), [])
 
     def test_unparseable_file(self):
         fails = self.failures({"m.py": PY}, {"m.py": PY + "def (:\n"})
@@ -207,6 +313,14 @@ class FilesTest(RepoTest):
         fails = c.check(self.repo, start)[1]
         self.assertTrue(any("renamed from A.java" in f for f in fails))
         self.assertTrue(any("B.java: deleted" in f for f in fails))
+
+    @unittest.skipUnless(os.name == "posix", "needs file modes")
+    def test_a_mode_change_fails(self):
+        start = self.start({"A.java": JAVA, "m.py": PY})
+        self.git("config", "core.fileMode", "true")
+        os.chmod(os.path.join(self.repo, "m.py"), 0o700)
+        self.assertEqual(c.check(self.repo, start)[1],
+                         ["m.py: file mode 100644 to 100755; this skill only edits comments"])
 
     def test_unsupported_file_fails(self):
         fails = self.failures({"README.md": "x\n"}, {"README.md": "y\n"})
