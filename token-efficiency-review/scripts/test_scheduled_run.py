@@ -156,8 +156,9 @@ class ScheduledRunTest(unittest.TestCase):
 
     def test_a_timeout_fails_and_a_signal_is_a_failure_exit(self):
         expired = scheduled_run.subprocess.TimeoutExpired("claude", 1700)
-        with mock.patch.object(scheduled_run.subprocess, "run", side_effect=expired):
+        with mock.patch.object(scheduled_run.subprocess, "run", side_effect=expired) as run:
             self.assertEqual(1, self.run_with("unused"))
+        self.assertEqual(1700, run.call_args.kwargs["timeout"])
         self.assertIn("did not finish", self.notified.call_args.args[0])
         self.assertEqual(1, self.run_with(sys.executable, "-c",
                                           "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"))
@@ -178,6 +179,7 @@ class NotifyTest(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()) as err:
                     scheduled_run.notify("m")
         self.assertEqual("m", run.call_args.args[0][-1])
+        self.assertEqual(30, run.call_args.kwargs["timeout"])
         self.assertIn("notification failed", err.getvalue())
 
 

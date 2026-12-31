@@ -11,7 +11,9 @@ Code's skill-listing budget the installed skills' descriptions take.
 Privacy: it prints numbers, tool, skill and model names, a command's program name (plus a short
 lowercase subcommand for a few known programs), and each agent's description, which the parent
 model wrote when it started the agent (local-only text, never published). It never prints prompts,
-file contents, command arguments or output, or any other transcript text, including in errors.
+file contents, command arguments or output, or any other transcript text, including in errors. A
+skill name that does not look like one is counted as "other". A transcript that cannot be read, such as
+one removed during the run, is left out and counted.
 
 Usage: usage_report.py [--projects DIR] [--since TIME] [--days N] [--top N] [--json]
                        [--skills DIR] [--context TOKENS] [--desc-target N] [--settings FILE]
@@ -38,6 +40,7 @@ SLEEP = re.compile(r"(^[ \t]*|[;&|][ \t]*)sleep\b", re.M)
 CHECKS = re.compile(r"\bgh (pr|run) checks\b")        # `gh run watch` waits by itself
 PROGRAM = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,19}$")
 SLASH = re.compile(r"<command-name>/?([A-Za-z0-9:_-]{1,64})</command-name>")   # a typed /command
+SKILL_NAME = re.compile(r"[A-Za-z0-9:_-]{1,64}")
 ERROR_KIND = re.compile(r"^[a-z_]{1,30}$")
 # Claude Code lists every skill as "- name: description" in a budget of 1% of the context window at
 # about 4 characters per token, each description cut at 1,536 characters. Over budget, it drops the
@@ -124,12 +127,16 @@ class Stats:
         self.compactions = 0
         self.skills: Counter = Counter()
         self.errors: Counter = Counter()
+        self.unreadable = 0
 
 
 def read_transcript(path: Path, since: datetime, stats: Stats, agent: dict | None) -> None:
     """Add one transcript file's messages since a time to stats (main-conversation totals, or the agent dict when it is a subagent's file)."""
-    with path.open(encoding="utf-8", errors="replace") as lines:
-        _read_lines(lines, since, stats, agent, path)
+    try:
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            _read_lines(lines, since, stats, agent, path)
+    except OSError:
+        stats.unreadable += 1
 
 
 def _read_lines(lines, since: datetime, stats: Stats, agent: dict | None, path: Path) -> None:
@@ -194,7 +201,8 @@ def _read_lines(lines, since: datetime, stats: Stats, agent: dict | None, path: 
                     if is_poll(command):
                         stats.polls += 1
                 if name == "Skill" and isinstance(tool_input.get("skill"), str):
-                    stats.skills[tool_input["skill"]] += 1
+                    skill = tool_input["skill"]
+                    stats.skills[skill if SKILL_NAME.fullmatch(skill) else "other"] += 1
                 stats.tool_calls[name] += 1
                 names[str(block.get("id", ""))] = (name, head)
         elif entry.get("type") == "user":
@@ -311,6 +319,7 @@ def report(stats: Stats, since: datetime, top: int, listing: dict | None = None)
         "since": since.isoformat(timespec="minutes"),
         "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
         "sessions": len(stats.sessions),
+        "unreadable_files": stats.unreadable,
         "main_tokens": main_total,
         "agent_tokens": agent_total,
         "agents": len(agents),
@@ -349,6 +358,8 @@ def markdown(r: dict) -> str:
            "- Agent tokens by model: " + (", ".join(f"{m} {v['share']:.0%}" for m, v in r["agent_models"].items())
                                           or "none") + f"; escalated agents: {r['escalations']}", "",
            "## Agents that used the most", "", "| Agent | Tokens | Model |", "|---|---|---|"]
+    if r["unreadable_files"]:
+        out.insert(5, f"- Transcripts left out because they could not be read: {r['unreadable_files']}")
     out += [f"| {a['description']} | {a['tokens']:,} | {a['model']} |" for a in r["top_agents"]]
     out += ["", "## Tools by result size", "", "| Tool | Calls | Result characters |", "|---|---|---|"]
     out += [f"| {t} | {r['tool_calls'].get(t, 0)} | {c:,} |" for t, c in r["tool_result_chars"].items()]
