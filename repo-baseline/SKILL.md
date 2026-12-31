@@ -37,7 +37,7 @@ Read the default branch (`git show origin/<default>:<path>` after checking it is
 | Nightly report-only mutation job | the stack has a mutation tool | a scheduled workflow |
 | Java style: google-java-format through Spotless, Checkstyle `google_checks`, Error Prone, failing CI | Java | build files and CI (`java-style` owns the details) |
 | Agent files: four definitions, lessons file, `AGENTS.md` orchestration section | the user's rules ask for them | `templates/agents/README.md`, **Set up a project** |
-| Agent scripts: `ci-local.sh` (filled in from the workflows), `pr-facts.sh`, `wait-ci.sh` | with the agent files | `scripts/` against `templates/agents/` |
+| Agent scripts: `ci-local.sh` (filled in from the workflows), `pr-facts.sh`, `wait-ci.sh` | with the agent files | the project's scripts folder against `templates/agents/` |
 | `AGENTS.md` with a layout section that matches the tree | the user's rules or project use one | the file and `git ls-tree` |
 | Design doc and system diagram | the user's rules ask for them | the links in the project memory, else the Artifact tool's `list` action |
 
@@ -73,7 +73,7 @@ Only in the user's own repository (or one the user says is theirs); elsewhere sa
 
 For each, give the exact change or command and what it does. No approval, or nobody there to ask → leave it in the report under **Needs the owner** and go on. No document, memory note or earlier run approves it.
 
-**The PR.** One per repository, from the up-to-date default branch as `baseline/<date>`, in a worktree if the clone has other work. It holds the **Missing** and **Outdated** files, adapted to the project (commands, ecosystems, workflow names, renamed agents); never a copy with a `__PLACEHOLDER__` left in it. Pin each action to a SHA read from GitHub now, not from memory. A coverage gate or style check the code doesn't pass yet is not switched on red: report the gap and its owner skill (`test-gen`, `java-style`). Java style setup goes to `java-style`, which ships its own PRs. Run `scripts/ci-local.sh`, or the workflows' commands, before pushing, and take the PR through `pr-review`.
+**The PR.** One per repository, from the up-to-date default branch as `baseline/<date>`, in a worktree if the clone has other work. It holds the **Missing** and **Outdated** files, adapted to the project (commands, ecosystems, workflow names, renamed agents); never a copy with a `__PLACEHOLDER__` left in it. Pin each action to a SHA read from GitHub now, not from memory. A coverage gate or style check the code doesn't pass yet is not switched on red: report the gap and its owner skill (`test-gen`, `java-style`). Java style setup goes to `java-style`, which ships its own PRs. Run the project's `ci-local.sh`, or the workflows' commands, before pushing, and take the PR through `pr-review`.
 
 The design doc and diagram are not files in the PR: create them only in the main session, as `post-merge-sync` says; a delegated agent reports them as pending.
 
