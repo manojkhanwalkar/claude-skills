@@ -233,6 +233,15 @@ class FileWalkTest(unittest.TestCase):
         self.assertIn("# 3 path(s) not scanned", err)
         self.assertNotIn("453914880343", err)
 
+    def test_a_folder_walk_names_databases_but_not_images_and_compiled_files(self):
+        for name in ("a.webp", "b.avif", "c.pyc", "cards.db", "cards.xlsx"):
+            with open(os.path.join(self.root, "src", name), "wb") as f:
+                f.write(b"\0")
+        err = self.run_main(os.path.join(self.root, "src"))[2]
+        self.assertIn("cards.db: binary or UTF-16", err)
+        self.assertIn("cards.xlsx: binary or UTF-16", err)
+        self.assertIn("# 2 path(s) not scanned: 2 binary or UTF-16", err)
+
     @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root POSIX user")
     def test_unreadable_files_and_folders_are_named(self):
         closed = [os.path.join(self.root, "src", name) for name in ("App.java", "test")]
@@ -256,6 +265,12 @@ class FileWalkTest(unittest.TestCase):
             self.assertNotIn("453914880343", out + err)
             self.assertIn("7890.csv", out)
             self.assertIn("card-…6467.dat: binary or UTF-16", err)
+        _, out, err = self.run_main(os.path.join(self.root, "card-4539148803436467.gz"))  # doesn't exist
+        self.assertIn("card-…6467.gz: not found", err)
+        os.rename(os.path.join(self.root, "card-4539148803436467.dat"), os.path.join(self.root, "4539148803436467.gz"))
+        _, out, err = self.run_main(os.path.join(self.root, "4539148803436467.gz"))
+        self.assertIn("…6467.gz: file type not read", err)
+        self.assertNotIn("453914880343", out + err)
 
     def test_a_parent_folder_named_test_does_not_tag_leads(self):
         app = os.path.join(self.root, "test", "app")

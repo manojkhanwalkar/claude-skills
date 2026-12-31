@@ -27,9 +27,11 @@ Usage:
   ui_scan.py --files-from -        paths from stdin, e.g. git diff --name-only
   ui_scan.py --json ...
 
-Exit status 2 when a path given on the command line doesn't exist, else 0. Every image or UI file that
-could not be scanned (missing, over 2 MB, binary or UTF-16, unreadable) is named on stderr with the
-reason.
+Exit status 2 when a path given on the command line doesn't exist, else 0. What could not be scanned
+(missing, over 2 MB, binary or UTF-16, unreadable, or a file named on the command line that this scanner
+leaves out) is reported on stderr: up to 50 names, then the count per reason. A folder walk or a
+--files-from list leaves out other file types and test files without a word, and a walk the folders in
+SKIP_DIRS (dependencies, build output).
 
 Standard library only. Reads files as data; never executes or imports them.
 """
@@ -38,6 +40,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import codecs
+import collections
 import json
 import os
 import re
@@ -47,6 +50,7 @@ import sys
 from typing import Iterator, NamedTuple
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_NAMED = 50  # paths named on stderr; the rest are only counted
 HEADER_BYTES = 256 * 1024
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "target", "build", "dist", "out", ".gradle", ".idea",
@@ -276,6 +280,13 @@ def read_text(path: str) -> tuple[str | None, str]:
     return data.decode("utf-8", errors="replace"), ""
 
 
+def left_out(path: str) -> str:
+    """Why this scanner doesn't read a file, going by its name: "" when it does."""
+    if not path.lower().endswith(RASTER + (".svg",) + MARKUP + SCRIPT + STYLE):
+        return "file type not read"
+    return "test file" if is_test_path(path) else ""
+
+
 def scan_paths(paths: list[str], max_kib: int = 200, max_svg_kib: int = 50, max_px: int = 2560,
                skipped: list | None = None) -> list[Hit]:
     """Scan files and directory trees, skipping tests, vendor and build output and anything not a regular
@@ -322,19 +333,28 @@ def read_list(name: str) -> list[str]:
 
 def find_roots(named: list[str], listed: list[str], skipped: list) -> tuple[list[str], int]:
     """(paths that exist, exit status). A path named on the command line must exist (status 2 when not);
-    a missing one in a list is a file the diff deleted, which is only noted."""
+    a missing one in a list is a file the diff deleted, which is only noted. A file named on the command
+    line that this scanner leaves out is noted too; a list, such as a diff, holds many of those."""
     for path, reason in [(p, "not found") for p in named] + [(p, "not found (deleted?)") for p in listed]:
         if not os.path.exists(path):
+            skipped.append((path, reason))
+    for path in named:
+        if os.path.isfile(path) and (reason := left_out(path)):
             skipped.append((path, reason))
     return [p for p in named + listed if os.path.exists(p)], 0 if all(map(os.path.exists, named)) else 2
 
 
 def report_skipped(skipped: list) -> None:
-    """Name each path that was not scanned on stderr, so a clean result isn't read as covering it."""
-    for path, reason in skipped:
+    """Say on stderr what was not scanned, so a clean result isn't read as covering it: up to MAX_NAMED names,
+    those with the rarest reason first, then the count per reason."""
+    counts = collections.Counter(reason for _, reason in skipped)
+    for path, reason in sorted(skipped, key=lambda item: counts[item[1]])[:MAX_NAMED]:
         print(f"# not scanned: {path}: {reason}", file=sys.stderr)
+    if len(skipped) > MAX_NAMED:
+        print(f"# and {len(skipped) - MAX_NAMED} more, not named here", file=sys.stderr)
     if skipped:
-        print(f"# {len(skipped)} path(s) not scanned", file=sys.stderr)
+        print(f"# {len(skipped)} path(s) not scanned: "
+              + ", ".join(f"{n} {reason}" for reason, n in counts.most_common()), file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:

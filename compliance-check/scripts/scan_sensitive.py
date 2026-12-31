@@ -25,9 +25,11 @@ Usage:
                                          an empty list scans nothing
   scan_sensitive.py --json ...           one JSON object per line instead of text
 
-Exit status 2 when a path given on the command line doesn't exist, else 0. Every file that
-could not be scanned (missing, over 2 MB, binary or UTF-16, unreadable) is named on stderr with the
-reason.
+Exit status 2 when a path given on the command line doesn't exist, else 0. What could not be scanned
+(missing, over 2 MB, binary or UTF-16, unreadable, or a given file whose type is in SKIP_SUFFIXES) is
+reported on stderr: up to 50 names, then the count per reason. A folder walk leaves out the folders in
+SKIP_DIRS (dependencies, build output) and the types in SKIP_SUFFIXES (images, archives, PDFs, media,
+compiled files) without a word.
 
 Standard library only. Reads files as data; never executes or imports them.
 """
@@ -35,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import collections
 import functools
 import json
 import os
@@ -44,6 +47,7 @@ import sys
 from typing import Iterator, NamedTuple
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_NAMED = 50  # paths named on stderr; the rest are only counted
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "target", "build", "dist", "out", ".gradle", ".idea",
     ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", ".tox", ".next", ".nuxt", ".svelte-kit",
@@ -53,7 +57,9 @@ SKIP_SUFFIXES = (
     ".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".jar", ".class",
     ".gz", ".tar", ".woff", ".woff2", ".ttf", ".eot", ".mp4", ".mp3", ".so",
     ".dll", ".exe", ".bin", ".lock", ".min.js", ".map",
-)
+    ".webp", ".avif", ".heic", ".bmp", ".tif", ".tiff", ".icns", ".otf", ".webm", ".mov", ".wav", ".ogg",
+    ".pyc", ".pyo", ".o", ".a", ".dylib", ".wasm",
+)  # not databases or office files: those can hold regulated data, so they are reported as not scanned
 
 # Well-known test PANs published by card networks and processors.
 TEST_PANS = {
@@ -307,19 +313,27 @@ def read_list(name: str) -> list[str]:
 
 def find_roots(named: list[str], listed: list[str], skipped: list) -> tuple[list[str], int]:
     """(paths that exist, exit status). A path named on the command line must exist (status 2 when not);
-    a missing one in a list is a file the diff deleted, which is only noted."""
+    a missing one in a list is a file the diff deleted, which is only noted. A file given either way whose
+    type is not read is noted too."""
     for path, reason in [(p, "not found") for p in named] + [(p, "not found (deleted?)") for p in listed]:
         if not os.path.exists(path):
             skipped.append((path, reason))
+        elif os.path.isfile(path) and path.lower().endswith(SKIP_SUFFIXES):
+            skipped.append((path, "file type not read"))
     return [p for p in named + listed if os.path.exists(p)], 0 if all(map(os.path.exists, named)) else 2
 
 
 def report_skipped(skipped: list) -> None:
-    """Name each path that was not scanned on stderr, so a clean result isn't read as covering it."""
-    for path, reason in skipped:
+    """Say on stderr what was not scanned, so a clean result isn't read as covering it: up to MAX_NAMED names,
+    those with the rarest reason first, then the count per reason."""
+    counts = collections.Counter(reason for _, reason in skipped)
+    for path, reason in sorted(skipped, key=lambda item: counts[item[1]])[:MAX_NAMED]:
         print(f"# not scanned: {shown(path)}: {reason}", file=sys.stderr)
+    if len(skipped) > MAX_NAMED:
+        print(f"# and {len(skipped) - MAX_NAMED} more, not named here", file=sys.stderr)
     if skipped:
-        print(f"# {len(skipped)} path(s) not scanned", file=sys.stderr)
+        print(f"# {len(skipped)} path(s) not scanned: "
+              + ", ".join(f"{n} {reason}" for reason, n in counts.most_common()), file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:

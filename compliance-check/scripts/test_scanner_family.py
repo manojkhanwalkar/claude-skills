@@ -90,6 +90,46 @@ class ScannerFamilyTest(unittest.TestCase):
                 self.assertIn("link.html: not a regular file", err)
                 self.assertIn("# 3 path(s) not scanned", err)
 
+    def test_many_files_that_cannot_be_read_are_counted_not_all_named(self):
+        for n in range(300):
+            self.write(f"many/b{n}.html", b"\0")
+        self.write("many/big.html", PAGE.encode() + b"x" * (2 * 1024 * 1024))
+        self.write("many/page.html")
+        for script in SCANNERS:
+            with self.subTest(scanner=script.name):
+                code, leads, err = self.run_scanner(script, "many")
+                self.assertEqual((code, set(leads)), (0, {"many/page.html"}))
+                self.assertEqual(err.count("# not scanned: "), 50)
+                self.assertIn("many/big.html: larger than 2 MB", err)  # one of a kind isn't lost in the crowd
+                self.assertIn("# and 251 more, not named here", err)
+                self.assertIn("# 301 path(s) not scanned: 300 binary or UTF-16, 1 larger than 2 MB\n", err)
+
+    def test_a_file_of_a_type_that_is_not_read(self):
+        # Asked for by name, so silence would read as a clean result.
+        self.write("web/export.csv.gz")
+        self.write("web/page.html")
+        for script in SCANNERS:
+            with self.subTest(scanner=script.name):
+                for args in (["web/export.csv.gz", "web"], ["web", "web/export.csv.gz"]):
+                    code, leads, err = self.run_scanner(script, *args)
+                    self.assertEqual((code, set(leads)), (0, {"web/page.html"}))
+                    self.assertIn("# not scanned: web/export.csv.gz: file type not read", err)
+                    self.assertIn("# 1 path(s) not scanned", err)
+                self.assertNotIn("not scanned", self.run_scanner(script, "web")[2])  # a folder walk leaves it out
+                # In a diff's list it is an exception only for the scanner that reads every type.
+                err = self.run_scanner(script, "--files-from", "-", stdin=b"web/export.csv.gz\nweb/page.html\n")[2]
+                self.assertEqual("export.csv.gz: file type not read" in err, script.name == "scan_sensitive.py")
+
+    def test_a_test_file_asked_for_by_name(self):
+        self.write("src/__tests__/a.html")
+        self.write("src/b.test.html")
+        for script in SCANNERS[2:]:  # the two that leave test files out
+            with self.subTest(scanner=script.name):
+                code, leads, err = self.run_scanner(script, "src/__tests__/a.html", "src/b.test.html")
+                self.assertEqual((code, leads), (0, []))
+                self.assertIn("# not scanned: src/__tests__/a.html: test file", err)
+                self.assertIn("# not scanned: src/b.test.html: test file", err)
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "needs a file system that takes any bytes in a name")
     def test_a_file_name_that_is_not_utf_8(self):
         self.write(b"a\xff.html")
