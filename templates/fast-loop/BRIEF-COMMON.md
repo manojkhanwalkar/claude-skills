@@ -4,7 +4,7 @@ Repo: the project named in your task (Java and the Maven wrapper). Work ONLY in 
 
 ## Hard rules
 - Foreground commands only; never start background commands. For a build or full test run set the Bash call's `timeout` to 600000 and wait for it; do not poll a log with `sleep`. If the call times out (a long wait for a Maven slot), run it again once, then report it. NEVER pkill/kill other agents' processes. NEVER `git stash` (every worktree of a repo shares one stash list).
-- Maven: every Maven call goes through the slot wrapper so at most two builds run on the machine: `templates/fast-loop/mvnslot.sh timeout -s KILL 150 ./mvnw -q <goals>` (keep each call under 150 s while iterating; the final `verify` gate uses `timeout -s KILL 600`). Run at most ONE Maven call of your own at a time.
+- Maven: every Maven call goes through the slot wrapper so at most two builds run on the machine (every copy of the wrapper shares the same two slots): `templates/fast-loop/mvnslot.sh timeout -s KILL 150 ./mvnw -q <goals>` (keep each call under 150 s while iterating; the final `verify` gate uses `timeout -s KILL 600`). Run at most ONE Maven call of your own at a time.
 - Never run anything against a real model server or other external service unless the task says so (scripted placeholders and unit tests only).
 - Another coder works in a different worktree at the same time; never touch files outside your worktree and the scratchpad.
 
