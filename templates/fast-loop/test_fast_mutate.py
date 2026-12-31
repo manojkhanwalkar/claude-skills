@@ -236,17 +236,33 @@ class SampleTest {
 }
 """
 
+DISABLED = """
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
+
+class OffTest {
+  @Disabled @Test void off() {}
+}
+"""
+
 
 @unittest.skipUnless(shutil.which("javac") and jupiter_jars(), "needs a JDK and JUnit jars in ~/.m2")
 class RunTestsTest(unittest.TestCase):
-    def test_only_assertion_failures_are_printed_as_fail(self):
+    def run_tests(self, name, source):
         with tempfile.TemporaryDirectory() as tmp:
-            (pathlib.Path(tmp) / "SampleTest.java").write_text(SAMPLE, encoding="utf-8")
+            (pathlib.Path(tmp) / f"{name}.java").write_text(source, encoding="utf-8")
             cp = jupiter_jars()
             subprocess.run(["javac", "-proc:none", "-d", tmp, "-cp", cp,
-                            str(HERE / "RunTests.java"), f"{tmp}/SampleTest.java"], check=True)
-            r = subprocess.run(["java", "-cp", f"{tmp}:{cp}", "RunTests", "SampleTest"],
-                               capture_output=True, text=True, timeout=60)
+                            str(HERE / "RunTests.java"), f"{tmp}/{name}.java"], check=True)
+            return subprocess.run(["java", "-cp", f"{tmp}:{cp}", "RunTests", name],
+                                  capture_output=True, text=True, timeout=60)
+
+    def test_only_disabled_tests_is_not_a_pass(self):
+        r = self.run_tests("OffTest", DISABLED)
+        self.assertEqual((2, "TESTS 0 FAILED 0\n"), (r.returncode, r.stdout))
+
+    def test_only_assertion_failures_are_printed_as_fail(self):
+        r = self.run_tests("SampleTest", SAMPLE)
         lines = r.stdout.splitlines()
         self.assertEqual(1, r.returncode)
         self.assertEqual("TESTS 3 FAILED 3", lines[0])
