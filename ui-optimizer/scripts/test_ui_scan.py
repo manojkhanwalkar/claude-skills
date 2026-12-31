@@ -63,15 +63,16 @@ class MarkupTest(unittest.TestCase):
         self.assertEqual((len(hits), hits[0].line, hits[-1].line), (50_000, 1, 50_000))
 
     def test_unclosed_tags_are_linear(self):
-        # Compare growth, not wall-clock time: 4x the input is about 4x the time when linear, 16x when quadratic.
+        # Compare growth in CPU time (a busy machine changes wall-clock time): 4x the input is about 4x the
+        # time when linear, 16x when quadratic.
         import time
 
         def cost(unit, n):
             best = float("inf")
             for _ in range(3):
-                start = time.perf_counter()
+                start = time.process_time()
                 u.scan_markup("a.html", unit * n)
-                best = min(best, time.perf_counter() - start)
+                best = min(best, time.process_time() - start)
             return best
 
         for unit in ("<img ", '<img ">" "'):

@@ -173,9 +173,9 @@ class PerformanceTest(unittest.TestCase):
         def cost(n):
             best = float("inf")
             for _ in range(3):
-                start = time.perf_counter()
+                start = time.process_time()
                 self.assertEqual(len(a.scan_text("a.vue", "<style>\na{outline:0}</style>\n" * n)), n)
-                best = min(best, time.perf_counter() - start)
+                best = min(best, time.process_time() - start)
             return best
 
         self.assertLess(cost(20_000), 8 * cost(5_000) + 0.05)

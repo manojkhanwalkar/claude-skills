@@ -364,15 +364,16 @@ class ScanHistoryTest(unittest.TestCase):
                     self.assertNotIn("/et@", masked)
 
     def test_the_new_patterns_are_linear(self):
-        # Growth, not wall-clock time: four times the input is about 4x the time when linear, 16x when quadratic.
+        # Growth in CPU time (a busy machine changes wall-clock time): four times the input is about 4x the
+        # time when linear, 16x when quadratic.
         import time
 
         def cost(unit, n):
             best = float("inf")
             for _ in range(3):
-                start = time.perf_counter()
+                start = time.process_time()
                 scan_history.mask_line(unit * n, True)
-                best = min(best, time.perf_counter() - start)
+                best = min(best, time.process_time() - start)
             return best
 
         for unit in ["token: a", "token: a<", "token:a|", "://a:", "://:", "token=", "token?", "token :=", "=", "?:"]:
