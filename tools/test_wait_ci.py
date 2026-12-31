@@ -16,7 +16,8 @@ SCRIPT = Path(__file__).resolve().parent.parent / "templates" / "agents" / "wait
 # A reply file is the exit code on its first line, then the output (stderr when the code is not 0).
 STUB = r"""#!/usr/bin/env bash
 dir=$(dirname "$0")
-echo "$*" >> "$dir/calls"
+args=$*
+echo "${args//$'\n'/ }" >> "$dir/calls" # one line per call
 case "$*" in
   *--watch*) [ -f "$dir/slow" ] && exec "$REAL_SLEEP" 20; exit 1 ;;
   "pr checks"*) queue=checks ;;
@@ -36,7 +37,9 @@ PENDING = (0, "pass\tbuild\npending\te2e")
 NETWORK = (1, "error connecting to api.github.com")
 NONE_YET = (1, "no checks reported on the 'x' branch")
 NO_RUNS = (0, "runs")  # what the script's query prints when every run is finished
-BUILD_RUN = (0, "runs\nCI")
+BUILD_RUN = (0, "runs\npending\tworkflow run: CI")
+NOT_STARTED = (0, "runs\nfail\tworkflow run: CI (could not start)")
+NOT_APPROVED = (0, "runs\npending\tworkflow run: CI (needs approval)")
 OID = "abc1234" + "0" * 33
 NEW = "def5678" + "0" * 33
 
@@ -47,8 +50,9 @@ def state(name, oid=OID):
 
 CLEAN = state("CLEAN")
 # Records its arguments, then behaves as the real command.
-TIMEOUT = """#!/usr/bin/env bash
-echo "$*" >> "$(dirname "$0")/timeouts"
+TIMEOUT = r"""#!/usr/bin/env bash
+args=$*
+echo "${args//$'\n'/ }" >> "$(dirname "$0")/timeouts"
 exec "$REAL_TIMEOUT" "$@"
 """
 
@@ -174,6 +178,7 @@ class WaitCiTest(unittest.TestCase):
         code, out = self.run_script([(0, "pass\tcompile"), late], runs=[BUILD_RUN, NO_RUNS])
         self.assertEqual(1, code)
         self.assertIn("fail\tBuild & test", out)
+        self.assertEqual([10], self.sleeps)  # never a loop without a pause
         blocked = self.run_script([GREEN], view=[state("BLOCKED"), CLEAN], runs=[BUILD_RUN, NO_RUNS])
         self.assertEqual((0, "CLEAN abc1234\n"), blocked)
 
@@ -199,16 +204,49 @@ class WaitCiTest(unittest.TestCase):
             self.assertIn("watcher problem", out)
         self.assertEqual(0, self.run_script([GREEN], runs=[NETWORK, NO_RUNS])[0])
 
+    def test_a_workflow_that_could_not_start_is_red_and_named(self):
+        for checks in (GREEN, NONE_YET):
+            code, out = self.run_script([checks], runs=[NOT_STARTED])
+            self.assertEqual((1, "CLEAN abc1234\nfail\tworkflow run: CI (could not start)\n"), (code, out))
+        self.assertEqual(1, self.run_script([PENDING], args=("7", "0"), runs=[NOT_STARTED])[0])
+
+    def test_a_run_that_needs_approval_is_pending_and_named(self):
+        for checks in (GREEN, NONE_YET):
+            code, out = self.run_script([checks], args=("7", "0"), runs=[NOT_APPROVED])
+            self.assertEqual(2, code)
+            self.assertIn("pending\tworkflow run: CI (needs approval)\n", out)
+        self.assertEqual(0, self.run_script([GREEN], runs=[NOT_APPROVED, NO_RUNS])[0])
+
+    def query(self, runs):
+        """What the script's own query prints for these runs, given oldest first and read newest first."""
+        text = re.search(r"-q '(\"runs\".*?)'\)", SCRIPT.read_text(), re.S).group(1)
+        listed = [{"databaseId": i, "workflowDatabaseId": 1, "event": "pull_request", "status": "completed",
+                   "conclusion": "", "workflowName": "CI", **run} for i, run in enumerate(runs)][::-1]
+        done = subprocess.run(["jq", "-r", text], input=json.dumps(listed), capture_output=True, text=True, timeout=30)
+        return done.stdout.splitlines()
+
     @unittest.skipUnless(shutil.which("jq"), "needs jq")
     def test_only_runs_the_push_or_the_pr_started_are_waited_for(self):
-        self.run_script([GREEN])
-        query = re.search(r"-q '(\"runs\".*?)'\)", SCRIPT.read_text(), re.S).group(1)
-        runs = [{"event": e, "status": s, "workflowName": f"{e} {s}"}
-                for e in ("push", "pull_request", "pull_request_target", "dynamic", "workflow_dispatch", "deployment")
-                for s in ("completed", "queued", "waiting")]
-        done = subprocess.run(["jq", "-r", query], input=json.dumps(runs), capture_output=True, text=True, timeout=30)
-        self.assertEqual(["runs"] + [f"{e} {s}" for e in ("push", "pull_request", "pull_request_target", "dynamic")
-                                     for s in ("queued", "waiting")], done.stdout.splitlines())
+        waited = ("push", "pull_request", "pull_request_target", "dynamic")
+        for event in (*waited, "workflow_dispatch", "deployment"):
+            for status in ("completed", "queued", "waiting"):
+                found = ["pending\tworkflow run: CI"] if event in waited and status != "completed" else []
+                self.assertEqual(["runs", *found], self.query([{"event": event, "status": status}]), (event, status))
+
+    @unittest.skipUnless(shutil.which("jq"), "needs jq")
+    def test_only_the_newest_run_of_a_workflow_and_event_can_say_it_made_no_check(self):
+        broken, held, good, cancelled = ({"conclusion": c} for c in (
+            "startup_failure", "action_required", "success", "cancelled"))
+        red, waits = "fail\tworkflow run: CI (could not start)", "pending\tworkflow run: CI (needs approval)"
+        self.assertEqual(["runs", red], self.query([good, broken]))
+        self.assertEqual(["runs", waits], self.query([good, held]))
+        self.assertEqual(["runs"], self.query([broken, held, good]))
+        self.assertEqual(["runs"], self.query([cancelled, good]))
+        self.assertEqual(["runs"], self.query([good, cancelled]))
+        self.assertEqual(["runs", "pending\tworkflow run: CI"], self.query([broken, {"status": "queued"}]))
+        for other in ({"workflowDatabaseId": 2}, {"event": "push"}):
+            self.assertEqual(["runs", red], self.query([broken, {**good, **other}]))
+        self.assertEqual(["runs"], self.query([{**broken, "event": "schedule"}]))
 
     def test_a_hanging_watch_is_cut_at_the_limit(self):
         start = time.monotonic()
