@@ -2,9 +2,11 @@
 import datetime as dt
 import hashlib
 import io
+import itertools
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -32,8 +34,8 @@ class FakeGh(sx.Gh):
     def api(self, path, paginate=False):
         self.calls.append(path)
         for key, value in self.api_map.items():
-            # The bare repository path matches only itself; other keys match as substrings.
-            if key == path or (key != f"repos/{REPO}" and key in path):
+            # The paths of the repository and the branch match only themselves; other keys match as substrings.
+            if key == path or (key not in (f"repos/{REPO}", f"repos/{REPO}/branches/main") and key in path):
                 if isinstance(value, Exception):
                     raise value
                 return value
@@ -62,10 +64,10 @@ def review(login, at="2026-02-01T09:00:00Z", state="APPROVED", commit="h1"):
             "commit": {"oid": commit} if commit else None}
 
 
-def commit(sha, parents=(), verified=False):
+def commit(sha, parents=(), verified=False, day="2026-02-01"):
     # The commits API shape, including the author's name and email that the pack must drop.
     return {"sha": sha, "parents": [{"sha": p} for p in parents], "author": {"login": "dev"},
-            "commit": {"verification": {"verified": verified},
+            "commit": {"verification": {"verified": verified}, "committer": {"date": f"{day}T00:00:00Z"},
                        "author": {"name": "Dev Person", "email": "dev@example.com"}}}
 
 
@@ -196,33 +198,6 @@ class ChangeTest(unittest.TestCase):
         self.assertEqual(sx.minimise_pr({"number": 1})["author"], {"login": None})
 
 
-class MainlineTest(unittest.TestCase):
-    def test_first_parent_chain_skips_merged_branch_commits(self):
-        commits = [commit("M", ["B", "F2"]), commit("F2", ["F1"]), commit("B", ["A"]), commit("F1", ["A"]),
-                   commit("A", ["outside"])]
-        self.assertEqual([c["sha"] for c in sx.mainline(commits)], ["M", "B", "A"])
-        self.assertEqual(sx.mainline([]), [])
-        self.assertEqual([c["sha"] for c in sx.mainline([commit("R")])], ["R"])
-
-    def test_a_commit_missing_from_the_list_is_looked_up_while_listed_ones_remain(self):
-        older = {"X": commit("X", ["Y"]), "Y": commit("Y", ["P"])}
-        asked = []
-
-        def unlisted(sha):
-            asked.append(sha)
-            return older.get(sha)
-
-        listed = [commit("N", ["X", "F"]), commit("F", ["P"]), commit("P", ["D"]), commit("D", ["old"])]
-        self.assertEqual([c["sha"] for c in sx.mainline(listed, unlisted)], ["N", "X", "Y", "P", "D"])
-        self.assertEqual(asked, ["X", "Y", "old"])  # "old" because F is unvisited: one call to know
-        asked.clear()
-        sx.mainline([commit("N", ["P"]), commit("P", ["old"])], unlisted)
-        self.assertEqual(asked, [])  # everything listed was visited, so the chain left the period
-
-    def test_cycle_in_bad_data_terminates(self):
-        self.assertEqual(len(sx.mainline([commit("X", ["Y"]), commit("Y", ["X"])])), 2)
-
-
 class EnvironmentTest(unittest.TestCase):
     def test_protected_environment_passes(self):
         env = {"name": "production", "deployment_branch_policy": {"protected_branches": True},
@@ -332,6 +307,7 @@ def full_fake(api=None, cli=None):
                                                          "bypass_mode": "always"}]},
         # Mainline: L1 (a local merge, no PR) -> M1 (PR 11's squash) -> D1 (direct push) -> R1 (rebased PR 12).
         # F1 came in as L1's second parent and is never looked up.
+        f"repos/{REPO}/branches/main": {"commit": {"sha": L1}},
         f"repos/{REPO}/commits?sha=main": [commit(L1, [M1, F1]), commit(F1, [R1]), commit(M1, [D1], True),
                                            commit(D1, [R1]), commit(R1, [])],
         f"commits/{L1}/pulls": [],
@@ -401,31 +377,6 @@ class GatherAllTest(unittest.TestCase):
         self.assertNotIn("Dev Person", json.dumps(pack.evidence))
         self.assertNotIn("dev@example.com", json.dumps(pack.evidence))
 
-    def test_a_direct_push_with_an_older_date_does_not_hide_what_is_below_it(self):
-        n, x, p, d = ("a0" * 20, "b0" * 20, "c0" * 20, "d0" * 20)
-        api = {f"repos/{REPO}/commits?sha=main": [commit(n, [x]), commit(p, [d]), commit(d, ["old"])],  # not x
-               f"repos/{REPO}/commits?sha={x}&since={SINCE}": [commit(p, [d])],
-               f"commits/{n}/pulls": [{"number": 1, "merged_at": "2026-02-01"}],
-               f"commits/{p}/pulls": [{"number": 2, "merged_at": "2026-02-01"}],
-               f"commits/{x}/pulls": [], f"commits/{d}/pulls": [],
-               f"repos/{REPO}/commits/{x}": commit(x, [p])}
-
-        def flagged(pack):
-            return sorted(e["item"] for e in pack.exceptions if e["item"].startswith("commit "))
-
-        pack = self.gather(full_fake(api=api))
-        self.assertEqual(flagged(pack), [f"commit {x[:12]}", f"commit {d[:12]}"])
-        self.assertNotIn("dev@example.com", json.dumps(pack.evidence))
-        # What can't be followed is a gap, never silence.
-        failed = self.gather(full_fake(api={**api, f"repos/{REPO}/commits/{x}": sx.GhError("HTTP 500")}))
-        self.assertTrue(any(f"not followed past {x[:12]}" in g and "HTTP 500" in g for g in failed.gaps))
-        capped = self.gather(full_fake(api=api), max_lookups=1)
-        self.assertTrue(any(f"not followed past {x[:12]}" in g and "--max-lookups" in g for g in capped.gaps))
-        # The same shape with nothing of the period below x is the ordinary end of the period.
-        side = self.gather(full_fake(api={**api, f"repos/{REPO}/commits?sha={x}&since={SINCE}": []}))
-        self.assertEqual(flagged(side), [])
-        self.assertFalse(any("not followed" in g for g in side.gaps))
-
     def test_hidden_bypass_actors_are_a_gap(self):
         def gaps(ruleset):
             pack = self.gather(full_fake(api={f"repos/{REPO}/rulesets/77": ruleset}))
@@ -471,6 +422,188 @@ class GatherAllTest(unittest.TestCase):
         for text in ("1000 PRs listed", "stopped PR lookups at 0", "at most 1000 runs", "500 issues listed"):
             self.assertTrue(any(text in g for g in pack.gaps), text)
         self.assertFalse(any(e["item"].startswith("commit ") for e in pack.exceptions))
+
+
+class HistoryGh(FakeGh):
+    """A default branch given as pushes, newest first: (sha, committer date, merged PRs, second parent).
+
+    It lists commits as GitHub does (seen on two public repositories): newest first by committer date, and
+    with `since` it stops at an older commit, so what lies below that one is missing even when it is newer.
+    """
+
+    def __init__(self, pushes, side=()):
+        base = full_fake()
+        super().__init__({k: v for k, v in base.api_map.items() if "commits" not in k and "deployments" not in k},
+                         {**base.cli_map, "pr": []})
+        self.history = {sha: commit(sha, parents, day=day) for sha, day, parents in side}
+        self.pulls = {}
+        for i, (sha, day, prs, *second) in enumerate(pushes):
+            below = [pushes[i + 1][0]] if i + 1 < len(pushes) else []
+            self.history[sha] = commit(sha, below + second, day=day)
+            self.pulls[sha] = [{"number": n, "merged_at": f"{at}T00:00:00Z", "base": {"ref": ref}} for n, at, ref in prs]
+        self.head = pushes[0][0]
+
+    def api(self, path, paginate=False):
+        listing = re.fullmatch(rf"repos/{REPO}/commits\?sha=(\w+)(?:&since=([\d-]+)T00:00:00Z)?&per_page=(\d+)", path)
+        pulls = re.fullmatch(rf"repos/{REPO}/commits/(\w+)/pulls", path)
+        if not listing and not pulls and path != f"repos/{REPO}/branches/main":
+            return super().api(path, paginate)
+        self.calls.append(path)
+        if pulls:
+            return self.pulls[pulls[1]]
+        if not listing:
+            return {"commit": {"sha": self.head}}
+        def date(sha):
+            return self.history[sha]["commit"]["committer"]["date"]
+        found, todo, seen = [], [self.head if listing[1] == "main" else listing[1]], set()
+        while todo:
+            sha = max(todo, key=date)
+            todo.remove(sha)
+            if sha in seen or date(sha) < (listing[2] or ""):
+                continue
+            seen.add(sha)
+            found.append(self.history[sha])
+            todo += [p["sha"] for p in self.history[sha]["parents"]]
+        return found if paginate else found[:int(listing[3])]
+
+
+OLD_DAY = "2025-06-01"  # what a backdated push carries
+
+
+class PushedInThePeriodTest(unittest.TestCase):
+    def gather(self, gh, until=UNTIL, max_lookups=200):
+        return sx.gather_all(gh, REPO, SINCE, until, "none", set(), [], max_lookups, TODAY)
+
+    def result(self, pack):
+        """The commits flagged, and the gaps about commits."""
+        return ([e["item"].removeprefix("commit ") for e in pack.exceptions if e["item"].startswith("commit ")],
+                [g for g in pack.gaps if g.startswith("change/")])
+
+    def test_a_backdated_push_is_flagged_or_named_in_a_gap_wherever_it_lies(self):
+        # Every mix of pushes: before the period, in it and after it. The day each was really pushed is known.
+        def push(sha, really, how):
+            merged = [(7, really, "main")] if how == "pr" else []
+            return (sha, OLD_DAY if how == "backdated" else really, merged)
+        ways = ("pr", "direct", "backdated")
+        for until, after in ((TODAY.isoformat(), [()]), (UNTIL, [(), ("pr",), ("backdated",), ("pr", "backdated"),
+                                                                 ("backdated", "pr")])):
+            for later, now, before in itertools.product(after, itertools.product(ways, repeat=3),
+                                                        itertools.product(("pr", "direct"), repeat=2)):
+                pushes = ([push(f"later{i}", "2026-04-05", how) for i, how in enumerate(later)]
+                          + [push(f"now{i}", f"2026-02-{9 - i:02}", how) for i, how in enumerate(now)]
+                          + [push(f"before{i}", f"2025-12-{9 - i:02}", how) for i, how in enumerate(before)])
+                with self.subTest(until=until, later=later, now=now, before=before):
+                    flagged, gaps = self.result(self.gather(HistoryGh(pushes), until))
+                    order = [p[0] for p in pushes]
+                    stopped = [order.index(m[1]) for g in gaps if (m := re.search(r"stopped at (\w+), dated", g))]
+                    named = {m[1] for g in gaps if (m := re.search(r"commits: (\w+), dated", g))}
+                    for i, how in enumerate(now):
+                        if how == "pr":
+                            continue
+                        told = f"now{i}" in flagged or f"now{i}" in named or any(
+                            order.index(f"now{i}") >= at for at in stopped)
+                        self.assertTrue(told, f"now{i}: {flagged} {gaps}")
+                        if how == "direct" and not stopped:
+                            self.assertIn(f"now{i}", flagged)
+                    self.assertFalse([sha for sha in flagged if not sha.startswith("now")])
+                    if "backdated" not in now + later and before[0] == "pr":
+                        self.assertEqual(gaps, [])
+
+    def test_one_backdated_push_at_each_position(self):
+        today, pr1, pr2, old = TODAY.isoformat(), (1, "2026-02-09", "main"), (2, "2026-02-05", "main"), (3, "2025-12-01", "main")
+        n, p, o = ("n", "2026-02-09", [pr1]), ("p", "2026-02-05", [pr2]), ("o", "2025-12-01", [old])
+        x, y = ("x", OLD_DAY, []), ("y", OLD_DAY, [])
+        d = ("d", "2026-02-03", [])
+        self.assertEqual(self.result(self.gather(HistoryGh([x, n, p, o]), today)), (["x"], []))  # the tip
+        self.assertEqual(self.result(self.gather(HistoryGh([n, x, y, p, d, o]), today)), (["x", "y", "d"], []))
+        for pushes in ([n, p, x, o], [x, o], [x, y, o]):  # the bottom, or every push of the period
+            flagged, gaps = self.result(self.gather(HistoryGh(pushes), today))
+            self.assertEqual((flagged, len(gaps)), ([], 1))
+            self.assertIn(f"stopped at x, dated {OLD_DAY}, with no pull request merged into main", gaps[0])
+        # A period that has ended: what lies on top may have been pushed after it.
+        flagged, gaps = self.result(self.gather(HistoryGh([x, n, p, o])))
+        self.assertEqual((flagged, len(gaps)), ([], 1))
+        self.assertIn(f"x, dated {OLD_DAY}, has no merged pull request and was pushed in the period or after it", gaps[0])
+        later = ("z", "2026-04-05", [(9, "2026-04-05", "main")])
+        self.assertEqual(self.result(self.gather(HistoryGh([x, later, n, p, o]))), ([], []))
+
+    def test_an_old_date_with_a_pull_request(self):
+        today = TODAY.isoformat()
+        o = ("o", "2025-12-01", [(3, "2025-12-01", "main")])
+        d = ("d", OLD_DAY, [])
+        merged_now = ("m", OLD_DAY, [(4, "2026-02-01", "main")])  # goes on below it, to d
+        flagged, gaps = self.result(self.gather(HistoryGh([merged_now, d, o]), today))
+        self.assertEqual((flagged, len(gaps)), ([], 1))
+        self.assertIn("stopped at d,", gaps[0])
+        elsewhere = ("e", OLD_DAY, [(5, "2025-06-01", "develop")])  # says nothing about when main got it
+        self.assertIn("stopped at e,", self.result(self.gather(HistoryGh([elsewhere, o]), today))[1][0])
+        twice = ("t", OLD_DAY, [(6, "2026-02-01", "main"), (5, "2025-06-01", "main")])  # the first one brought it
+        self.assertEqual(self.result(self.gather(HistoryGh([twice, d]), today)), ([], []))
+        gh = HistoryGh([merged_now, o])
+        gh.cli_map = {**gh.cli_map, "pr": [pr(4, reviews=[review("rev")], merge="m")]}  # known from the PR list
+        self.assertEqual(self.result(self.gather(gh, today)), ([], []))
+        self.assertFalse([c for c in gh.calls if "commits/m/pulls" in c])
+
+    def test_evidence_of_commits_hidden_by_an_older_date(self):
+        pushes = [("n", "2026-02-09", []), ("x", OLD_DAY, []), ("d", "2026-02-03", []),
+                  ("o", "2025-12-01", [(3, "2025-12-01", "main")])]
+        pack = self.gather(HistoryGh([("late", "2026-04-05", [(9, "2026-04-05", "main")]), *pushes]))
+        change = pack.evidence["change"]
+        self.assertEqual([c["sha"] for c in change["default_branch_commits"]], ["n", "d"])
+        self.assertEqual([c["sha"] for c in change["commits_dated_outside_the_period"]], ["x"])
+        self.assertEqual(change["unsigned_commits"], 2)
+        self.assertNotIn("dev@example.com", json.dumps(pack.evidence))
+        self.assertNotIn("commits_dated_outside_the_period",
+                         self.gather(HistoryGh([pushes[0], pushes[3]])).evidence["change"])
+
+    def test_a_period_ending_between_a_branch_commit_and_its_merge(self):
+        # f is the newest commit dated in the period, and not on the mainline: the walk can't start there.
+        gh = HistoryGh([("m", "2026-04-02", [(1, "2026-04-02", "main")], "f"), ("d", "2026-02-03", []),
+                        ("o", "2025-12-01", [(3, "2025-12-01", "main")])], side=[("f", "2026-03-31", ["o"])])
+        self.assertEqual(self.result(self.gather(gh)), (["d"], []))
+
+    def test_what_cannot_be_followed_is_a_gap(self):
+        today = TODAY.isoformat()
+        pushes = [("n", "2026-02-09", []), ("x", OLD_DAY, []), ("d", "2026-02-03", []), ("o", "2025-12-01", [])]
+        for allowed in range(12):  # the cap covers every call, and never ends in silence
+            gh = HistoryGh(pushes)
+            flagged, gaps = self.result(self.gather(gh, today, allowed))
+            calls = [c for c in gh.calls if re.search(r"/pulls$|commits\?sha=(?!main)", str(c))]
+            self.assertLessEqual(len(calls), allowed)
+            if set(flagged) != {"n", "x", "d"}:
+                self.assertTrue(any("raise --max-lookups" in g for g in gaps), allowed)
+        self.assertEqual(flagged, ["n", "x", "d"])
+
+        class Broken(HistoryGh):
+            broken = "commits?sha=x"
+
+            def api(self, path, paginate=False):
+                if self.broken in path:
+                    raise sx.GhError("HTTP 500")
+                return super().api(path, paginate)
+
+        flagged, gaps = self.result(self.gather(Broken(pushes), today))
+        self.assertEqual(flagged, ["n"])
+        self.assertIn("change/commits: not followed past x, so no push from there down is checked (HTTP 500)", gaps)
+        for broken in ("/branches/main", f"commits?sha=main&since={SINCE}"):
+            gh = Broken(pushes)
+            gh.broken = broken
+            flagged, gaps = self.result(self.gather(gh, today))
+            self.assertEqual(flagged, ["n", "x", "d"], broken)  # the walk goes on without it
+            self.assertTrue(any("HTTP 500" in g for g in gaps), broken)
+        gh = HistoryGh(pushes)
+        gh.head = "gone"
+        gh.history["gone"] = commit("other")
+        self.assertIn("not followed past gone", self.result(self.gather(gh, today))[1][0])
+
+    def test_the_walk_costs_few_calls_and_ends_in_a_cycle(self):
+        many = [(f"c{i}", "2026-02-09", [(i, "2026-02-09", "main")]) for i in range(300)]
+        gh = HistoryGh([*many, ("o", "2025-12-01", [(3, "2025-12-01", "main")])])
+        self.gather(gh, max_lookups=1000)
+        self.assertLess(len(gh.calls), 330)  # one for each commit's PR, and few for the walk
+        gh = HistoryGh([("a", "2026-02-09", []), ("b", "2026-02-09", [])])
+        gh.history["b"]["parents"] = [{"sha": "a"}]
+        self.assertEqual(self.result(self.gather(gh))[0], ["a", "b"])
 
 
 class OutputAndMainTest(unittest.TestCase):
