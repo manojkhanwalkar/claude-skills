@@ -9,7 +9,8 @@
 #   about the javac time of one file plus the test run. The class of a deleted source stays in the
 #   baseline until the deletion is committed.
 # - The cache dir is per worktree path, so worktrees can share one copy of these scripts.
-# - It never writes into the worktree or its target/.
+# - It never writes into the worktree or its target/. Its temporary folder is made in $FAST_TEST_TMP when set
+#   (fast-mutate.py sets it, and removes what a stopped run left), else beside this script.
 # Exit: 0 all passed, 1 test failures, 2 setup problem or no test started, 3 compile error,
 # 143 stopped by a signal while the baseline was compiled.
 set -u
@@ -31,7 +32,7 @@ KEY=$(printf %s "$WT" | sha256sum | cut -c1-16)
 BASE="$HERE/base-$KEY-$HEAD_SHA"
 WORK=''
 trap '[ -z "$WORK" ] || rm -rf "$WORK"' EXIT
-WORK=$(mktemp -d "$HERE/tmp.XXXXXX") || exit 2
+WORK=$(mktemp -d "${FAST_TEST_TMP:-$HERE}/tmp.XXXXXX") || exit 2
 OUT="$WORK/out"
 mkdir "$OUT" || exit 2
 if [ ! -d "$BASE" ]; then

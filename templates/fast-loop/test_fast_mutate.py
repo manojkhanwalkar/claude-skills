@@ -44,21 +44,24 @@ def commit_all(root: pathlib.Path) -> None:
                        check=True, timeout=60)
 
 
-REAL_RUN = subprocess.run
+def no_run(*_args):
+    raise AssertionError("the tests must not run")
 
 
-def runner_replies(*replies):
-    """Replaces subprocess.run for the test runner only: git still runs."""
-    queue = iter(replies)
+REAL_COMMUNICATE = subprocess.Popen.communicate
 
-    def run(args, **kwargs):
-        if args[0] == "git":
-            return REAL_RUN(args, **kwargs)
-        reply = next(queue)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
-    return mock.patch.object(fast_mutate.subprocess, "run", side_effect=run)
+
+def limit_reached_in_run(n):
+    """The n-th test run reaches its time limit at once; git still runs."""
+    runs = []
+
+    def communicate(process, *args, **kwargs):
+        if process.args[0] != "git":
+            runs.append(kwargs["timeout"])
+            if len(runs) == n:
+                raise subprocess.TimeoutExpired(process.args, kwargs["timeout"])
+        return REAL_COMMUNICATE(process, *args, **kwargs)
+    return mock.patch.object(subprocess.Popen, "communicate", communicate), runs
 
 
 class FastMutateTest(unittest.TestCase):
@@ -104,15 +107,14 @@ class FastMutateTest(unittest.TestCase):
         self.assertEqual(1, result)
 
     def test_timeout_is_unproven_and_fails_the_baseline(self):
-        expired = subprocess.TimeoutExpired("fast-test.sh", 300)
-        green = subprocess.CompletedProcess([], 0, GREEN, "")
-        with runner_replies(green, expired) as run:
-            result, out = self.run_main(0, runner="unused")
-        self.assertEqual(300, run.call_args.kwargs["timeout"])
+        limit, runs = limit_reached_in_run(2)
+        with limit:
+            result, out = self.run_main(0)
+        self.assertEqual([300, 300], runs)
         self.assertIn("m1: UNPROVEN (timed out)", out)
         self.assertEqual(1, result)
-        with runner_replies(expired):
-            result, out = self.run_main(0, runner="unused")
+        with limit_reached_in_run(1)[0]:
+            result, out = self.run_main(0)
         self.assertIn("BASELINE-NOT-GREEN (timed out)", out)
         self.assertEqual(2, result)
 
@@ -159,12 +161,12 @@ class FastMutateTest(unittest.TestCase):
             self.assertEqual(0, result)
 
     def test_a_file_that_differs_from_head_is_refused(self):
-        with runner_replies():  # the runner is never called
+        with mock.patch.object(fast_mutate, "run_tests", no_run):
             result, out = self.run_main(1, runner="unused", uncommitted="// left over\n")
         self.assertEqual(2, result)
         self.assertIn("NOT-AS-COMMITTED", out)
         self.assertIn("A.java", out)
-        with runner_replies():
+        with mock.patch.object(fast_mutate, "run_tests", no_run):
             with mock.patch.dict("os.environ", GIT_DIR="/nonexistent"):  # git cannot tell: refused too
                 self.assertIn("nothing mutated", self.check_only())
 
@@ -203,6 +205,77 @@ class FastMutateTest(unittest.TestCase):
                 self.run_main(0, GREEN)
         # First run_main's own two writes, then the baseline, the mutant, its run and the restore.
         self.assertEqual([("run", 0), ("write", 3), ("run", 0), ("write", 3)], blocked[2:])
+
+    def runner(self, tmp, text):
+        script = pathlib.Path(tmp) / "run.sh"
+        script.write_text(f"#!/bin/bash\n{text}\n", encoding="utf-8")
+        script.chmod(0o700)
+        return script
+
+    def test_a_cut_short_run_is_ended_after_the_file_is_restored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, seen = pathlib.Path(tmp) / "A.java", pathlib.Path(tmp) / "seen"
+            source.write_text("mutant")
+            # On TERM it notes what the file holds. It says so when it is ready, and the limit is reached then.
+            run = self.runner(tmp, f"trap 'cat {source} > {seen}; exit' TERM; echo $FAST_TEST_TMP; "
+                                   "while :; do sleep 0.05; done")
+            work = []
+
+            def ready(process, timeout):
+                work.append(pathlib.Path(process.stdout.readline().strip()))
+                self.assertEqual(0o700, stat.S_IMODE(work[0].stat().st_mode))
+                raise subprocess.TimeoutExpired("run.sh", timeout)
+            with mock.patch.object(subprocess.Popen, "communicate", ready):
+                self.assertEqual((None, []),
+                                 fast_mutate.run_tests(run, tmp, ["T"], lambda: source.write_text("original")))
+            self.assertEqual("original", seen.read_text())
+            self.assertEqual(HERE, work[0].parent)
+            self.assertFalse(work[0].exists())
+
+    def test_what_a_dead_runner_left_is_ended_too(self):
+        # The runner is gone, and its child still holds the output open.
+        with tempfile.TemporaryDirectory() as tmp:
+            pids = []
+
+            def dead(process, timeout):
+                pids.append(int(process.stdout.readline()))
+                process.wait(timeout=30)
+                raise subprocess.TimeoutExpired("run.sh", timeout)
+            with mock.patch.object(subprocess.Popen, "communicate", dead):
+                fast_mutate.run_tests(self.runner(tmp, "sleep 60 & echo $!"), tmp, ["T"])
+        self.assertFalse(pathlib.Path(f"/proc/{pids[0]}/cmdline").exists()
+                         and pathlib.Path(f"/proc/{pids[0]}/cmdline").read_bytes())
+
+    def test_a_signal_while_the_run_starts_ends_it_too(self):
+        started, popen = [], subprocess.Popen
+
+        def start(*args, **kwargs):
+            fast_mutate.stop(signal.SIGTERM, None)  # before the process is known: it must wait
+            self.assertNotEqual(signal.SIG_IGN, signal.getsignal(signal.SIGTERM), "the run would ignore it too")
+            started.append(popen(*args, **kwargs))
+            return started[0]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(subprocess, "Popen", start):
+            with self.assertRaises(SystemExit) as stopped:
+                fast_mutate.run_tests(self.runner(tmp, "exec sleep 60"), tmp, ["T"])
+        self.assertEqual(143, stopped.exception.code)
+        self.assertEqual(-signal.SIGTERM, started[0].returncode)
+        self.assertEqual([], list(HERE.glob("tmp.*")))
+
+    def test_a_runner_that_cannot_start_leaves_no_folder(self):
+        with self.assertRaises(FileNotFoundError):
+            fast_mutate.run_tests("/nonexistent/run.sh", ".", ["T"])
+        self.assertEqual([], list(HERE.glob("tmp.*")))
+        self.assertIsNone(fast_mutate.held)
+
+    def test_a_process_that_outlives_kill_is_reported(self):
+        def gone(pid, signum):
+            raise ProcessLookupError
+        err = io.StringIO()
+        with mock.patch.object(fast_mutate, "session_processes", lambda sid: [sid]), \
+                mock.patch.object(fast_mutate, "GRACE_S", 0.01), \
+                mock.patch.object(fast_mutate.os, "kill", gone), contextlib.redirect_stderr(err):
+            fast_mutate.end_session(mock.Mock(pid=7))
+        self.assertEqual("still running after KILL: [7]\n", err.getvalue())
 
     def test_a_signal_during_a_mutant_restores_the_file(self):
         for signum in (signal.SIGTERM, signal.SIGHUP):

@@ -5,6 +5,7 @@ import pathlib
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -155,6 +156,53 @@ class FastTestScriptTest(unittest.TestCase):
             slow.send_signal(signal.SIGTERM)
         self.assertEqual((set(), set()), (self.baselines(), self.left_behind()))
         self.assertEqual(143, slow.returncode)
+
+    @staticmethod
+    def alive(pids):
+        found = {}
+        for pid in pids:
+            with contextlib.suppress(OSError):  # a zombie has no command line
+                if args := pathlib.Path(f"/proc/{pid}/cmdline").read_bytes():
+                    found[pid] = args.replace(b"\0", b" ").decode()
+        return found
+
+    def test_a_stopped_mutation_run_leaves_no_process_and_no_folder_behind(self):
+        shutil.copy(HERE / "fast-mutate.py", self.tools)
+        for name, signum, tests in (("ends on TERM", signal.SIGTERM, "exec sleep 60"),
+                                    ("ends on HUP", signal.SIGHUP, "exec sleep 60"),
+                                    ("ignores TERM", signal.SIGTERM, "trap '' TERM; while :; do sleep 1; done")):
+            with self.subTest(name):
+                wt = self.worktree(name.replace(" ", "-"))
+                source, up = wt / "src/main/java/A.java", self.root / f"up-{wt.name}"
+                # A mutant's test run starts a process of its own, names all three and doesn't end by itself.
+                (self.root / "bin" / "java").write_text(f"""#!/bin/bash
+grep -q MUTANT '{source}' || {{ echo "TESTS 1 FAILED 0"; exit; }}
+sleep 60 &
+echo $PPID $$ $! > '{up}.new' && mv '{up}.new' '{up}'
+{tests}
+""", encoding="utf-8")
+                mutants = self.root / "m.json"
+                mutants.write_text('[{"name": "m", "file": "src/main/java/A.java", "old": "{}", "new": "{/*MUTANT*/}"}]')
+                pids = []
+                with subprocess.Popen([sys.executable, "-I", str(self.tools / "fast-mutate.py"), str(wt), str(mutants),
+                                       "ATest"], env=self.env, stdout=subprocess.PIPE, text=True) as run:
+                    try:
+                        end = time.monotonic() + 60
+                        while not up.exists() and run.poll() is None and time.monotonic() < end:
+                            time.sleep(0.02)
+                        self.assertTrue(up.exists(), "the mutant's test run never started")
+                        pids = up.read_text().split()
+                        self.assertEqual(3, len(self.alive(pids)))
+                        run.send_signal(signum)
+                        run.wait(timeout=60)
+                        left = self.alive(pids)
+                    finally:
+                        run.kill()
+                        for pid in self.alive(pids):  # this test leaves none behind either when it fails
+                            os.kill(int(pid), signal.SIGKILL)
+                self.assertEqual((128 + signum, {}), (run.returncode, left))
+                self.assertEqual("class A {}", source.read_text())
+                self.assertEqual(set(), self.left_behind() - {"fast-mutate.py"})
 
     def test_a_baseline_that_another_run_has_just_stored_is_kept(self):
         wt = self.worktree("w")
