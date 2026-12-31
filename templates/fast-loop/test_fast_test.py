@@ -1,7 +1,9 @@
 """Tests for fast-test.sh with stub `javac` and `java` commands (no JDK needed)."""
+import contextlib
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -36,6 +38,13 @@ JAVA = """#!/bin/bash
 echo "java $*" >> "$LOG"
 echo "TESTS 1 FAILED 0"
 """
+CP = """#!/bin/bash
+echo "cp $*" >> "$LOG"
+"""
+# Another run stores this worktree's baseline just before the old ones are deleted.
+OTHER_RUN = """stored() { case $1 in *'base-$KEY"-*'*) mkdir -p "$BASE" && touch "$BASE/theirs" ;; esac; }
+trap 'stored "$BASH_COMMAND"' DEBUG
+"""
 
 
 class FastTestScriptTest(unittest.TestCase):
@@ -49,7 +58,7 @@ class FastTestScriptTest(unittest.TestCase):
             shutil.copy(HERE / name, self.tools)
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
-        for name, text in (("javac", JAVAC), ("java", JAVA)):
+        for name, text in (("javac", JAVAC), ("java", JAVA), ("cp", CP)):
             (bin_dir / name).write_text(text, encoding="utf-8")
             (bin_dir / name).chmod(0o755)
         self.jars = self.root / "repo" / "org" / "junit" / "platform"
@@ -109,8 +118,13 @@ class FastTestScriptTest(unittest.TestCase):
         self.assertEqual(2, len(now))
         self.assertFalse(old & now, "the worktree's own old baseline is removed")
 
-    def test_two_runs_that_build_the_same_baseline_both_pass(self):
-        wt = self.worktree("w")
+    def left_behind(self):
+        names = {p.name for p in self.tools.iterdir()} - self.baselines()
+        return names - {"fast-test.sh", "RunTests.java", "RunTests.class"}
+
+    @contextlib.contextmanager
+    def compiling(self, wt):
+        """A run whose baseline compile waits until this block ends."""
         self.env["WAIT"] = str(self.root)
         with subprocess.Popen([str(self.tools / "fast-test.sh"), str(wt), "ATest"], env=self.env,
                               stdout=subprocess.PIPE, text=True) as slow:
@@ -119,14 +133,57 @@ class FastTestScriptTest(unittest.TestCase):
                 while not (self.root / "first").exists() and time.monotonic() < end:
                     time.sleep(0.02)
                 self.assertTrue((self.root / "first").exists(), "the first baseline compile never started")
-                self.assertEqual(0, self.run_script(wt, "ATest").returncode)
+                yield slow
             finally:
                 (self.root / "go").touch()
-            out, _ = slow.communicate(timeout=60)
-        self.assertEqual((0, "TESTS 1 FAILED 0\n"), (slow.returncode, out))
+            self.out, _ = slow.communicate(timeout=60)
+
+    def test_two_runs_that_build_the_same_baseline_both_pass(self):
+        wt = self.worktree("w")
+        with self.compiling(wt) as slow:
+            self.assertEqual(0, self.run_script(wt, "ATest").returncode)
+        self.assertEqual((0, "TESTS 1 FAILED 0\n"), (slow.returncode, self.out))
         base, = self.tools.glob("base-*")
         self.assertEqual({"A.class", "ATest.class", "B.class"}, {p.name for p in base.iterdir()})
-        self.assertEqual([], [p.name for p in self.tools.iterdir() if p.name.startswith(("tmp", "src", "out"))])
+        self.assertEqual(set(), self.left_behind())
+        # Moved into place in one step: a copy could be used half done.
+        self.assertNotIn("\ncp ", self.log.read_text())
+
+    def test_a_run_stopped_during_the_baseline_compile_leaves_nothing_behind(self):
+        wt = self.worktree("w")
+        with self.compiling(wt) as slow:
+            slow.send_signal(signal.SIGTERM)
+        self.assertEqual((set(), set()), (self.baselines(), self.left_behind()))
+        self.assertEqual(143, slow.returncode)
+
+    def test_a_baseline_that_another_run_has_just_stored_is_kept(self):
+        wt = self.worktree("w")
+        (self.root / "other-run").write_text(OTHER_RUN, encoding="utf-8")
+        self.env["BASH_ENV"] = str(self.root / "other-run")
+        self.assertEqual(0, self.run_script(wt, "ATest").returncode)
+        base, = self.tools.glob("base-*")
+        self.assertEqual(["theirs"], [p.name for p in base.iterdir()])
+
+    def test_edits_in_a_module_below_the_repository_root_and_non_ascii_names_compile(self):
+        repo = self.root / "repo-root"
+        wt = self.worktree("repo-root/module")
+        shutil.rmtree(wt / ".git")
+        accented = wt / "src/main/java/Caf\u00e9.java"
+        accented.write_text("class Caf\u00e9 {}", encoding="utf-8")
+        self.git(repo, "init", "-q")
+        self.commit(repo)
+        for text, code in (("class X { int x; }", 0), ("BROKEN", 3)):
+            for edited in (wt / "src/main/java/A.java", accented, wt / "src/test/java/N\u00e9wTest.java"):
+                before = edited.read_text(encoding="utf-8") if edited.exists() else None
+                edited.write_text(text, encoding="utf-8")
+                done = self.run_script(wt, "ATest")
+                self.assertEqual(code, done.returncode, (edited.name, text, done.stdout))
+                compiled = [line for line in self.log.read_text().splitlines() if line.startswith("javac ")][-1]
+                self.assertTrue(compiled.endswith(f" {edited.relative_to(wt)}"), compiled)
+                if before is None:
+                    edited.unlink()
+                else:
+                    edited.write_text(before, encoding="utf-8")
 
     def test_a_deleted_source_file_is_not_compiled(self):
         wt = self.worktree("w")

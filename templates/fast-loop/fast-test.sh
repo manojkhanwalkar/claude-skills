@@ -10,7 +10,8 @@
 #   baseline until the deletion is committed.
 # - The cache dir is per worktree path, so worktrees can share one copy of these scripts.
 # - It never writes into the worktree or its target/.
-# Exit: 0 all passed, 1 test failures, 2 setup problem or no test started, 3 compile error.
+# Exit: 0 all passed, 1 test failures, 2 setup problem or no test started, 3 compile error,
+# 143 stopped by a signal while the baseline was compiled.
 set -u
 [ $# -ge 2 ] || { echo "usage: fast-test.sh <worktree> <TestClass>..."; exit 2; }
 WT=$(cd "$1" && pwd -P) || exit 2
@@ -28,30 +29,37 @@ DEPS="${JARS}${LAUNCH}"
 HEAD_SHA=$(git rev-parse HEAD) || exit 2
 KEY=$(printf %s "$WT" | sha256sum | cut -c1-16)
 BASE="$HERE/base-$KEY-$HEAD_SHA"
+WORK=''
+trap '[ -z "$WORK" ] || rm -rf "$WORK"' EXIT
+WORK=$(mktemp -d "$HERE/tmp.XXXXXX") || exit 2
+OUT="$WORK/out"
+mkdir "$OUT" || exit 2
 if [ ! -d "$BASE" ]; then
-  rm -rf "$HERE/base-$KEY"-*
-  TMP=$(mktemp -d "$HERE/tmp-base.XXXXXX") || exit 2
+  # Not $BASE itself: another run of this worktree may have stored it a moment ago.
+  for old in "$HERE/base-$KEY"-*; do
+    [ "$old" = "$BASE" ] || rm -rf "$old"
+  done
+  # A signal waits until javac has ended, or javac would write into the folder that is being removed.
+  trap 'exit 143' TERM INT HUP
   # compile the committed versions (git show) so local edits do not leak into the baseline
-  SRC=$(mktemp -d "$HERE/src.XXXXXX")
+  TMP="$WORK/base" SRC="$WORK/src"
+  mkdir "$TMP" "$SRC" || exit 2
   git archive HEAD src | tar -x -C "$SRC"
   ( cd "$SRC" && find src/main/java src/test/java -name '*.java' > files.txt && javac -proc:none -nowarn -d "$TMP" -cp "$DEPS" @files.txt 2>&1 | grep -E "error" | head -10 )
-  [ -n "$(find "$TMP" -name '*.class' -print -quit)" ] || { echo "baseline compile failed"; rm -rf "$SRC" "$TMP"; exit 2; }
+  [ -n "$(find "$TMP" -name '*.class' -print -quit)" ] || { echo "baseline compile failed"; exit 2; }
   # Renamed whole, so no run sees half a baseline; when another run was first, its copy is used.
-  mv -T "$TMP" "$BASE" 2>/dev/null || rm -rf "$TMP"
-  rm -rf "$SRC"
+  mv -T "$TMP" "$BASE" 2>/dev/null
   [ -d "$BASE" ] || { echo "could not store the baseline in $HERE"; exit 2; }
+  trap - TERM INT HUP
 fi
 if [ ! -f "$HERE/RunTests.class" ] || [ "$HERE/RunTests.java" -nt "$HERE/RunTests.class" ]; then
-  TMP=$(mktemp -d "$HERE/tmp-run.XXXXXX") || exit 2
-  javac -d "$TMP" -cp "$DEPS" "$HERE/RunTests.java" && mv "$TMP"/*.class "$HERE/" || { rm -rf "$TMP"; exit 2; }
-  rm -rf "$TMP"
+  mkdir "$WORK/run" && javac -d "$WORK/run" -cp "$DEPS" "$HERE/RunTests.java" && mv "$WORK/run"/*.class "$HERE/" || exit 2
 fi
-OUT=$(mktemp -d "$HERE/out.XXXXXX")
-trap 'rm -rf "$OUT"' EXIT
-FILES=$( { git diff --name-only --diff-filter=d HEAD -- 'src/main/java/*.java' 'src/test/java/*.java'; git ls-files --others --exclude-standard -- 'src/main/java/*.java' 'src/test/java/*.java'; } | sort -u)
-if [ -n "$FILES" ]; then
-  # shellcheck disable=SC2086
-  javac -proc:none -nowarn -d "$OUT" -cp "$BASE:$DEPS" $FILES 2>&1 | grep -E "error" | head -20
+# Paths from this folder, not from the repository's root (--relative; ls-files does so by itself), and
+# as they are (-z), not quoted.
+mapfile -d '' -t FILES < <({ git diff -z --relative --name-only --diff-filter=d HEAD -- 'src/main/java/*.java' 'src/test/java/*.java'; git ls-files -z --others --exclude-standard -- 'src/main/java/*.java' 'src/test/java/*.java'; } | sort -zu)
+if [ ${#FILES[@]} -gt 0 ]; then
+  javac -proc:none -nowarn -d "$OUT" -cp "$BASE:$DEPS" "${FILES[@]}" 2>&1 | grep -E "error" | head -20
   [ "${PIPESTATUS[0]}" = 0 ] || { echo COMPILE-FAIL; exit 3; }
 fi
 RES="$WT/src/main/resources:$WT/src/test/resources"
