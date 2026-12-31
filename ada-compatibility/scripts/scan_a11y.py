@@ -27,7 +27,9 @@ Kinds (WCAG success criterion in brackets):
 Bound attributes count as the attribute (:alt, v-bind:alt, th:alt, [attr.alt] -> alt), and
 th:text / v-text / v-html / [innerHTML] count as content. Test files (*.test.*, *.spec.*, and
 test, tests, __tests__, __mocks__ folders) are skipped: markup in them is test data, not UI.
-Web only: mobile screens (SwiftUI, Compose, layouts) are reviewed by reading them.
+Web only: mobile screens (SwiftUI, Compose, layouts) are reviewed by reading them. A tag longer than
+4,096 characters, not counting base64 data in it, is not read (or, in JSX, only in part), and is
+reported like a file that could not be scanned.
 
 Usage:
   scan_a11y.py [PATH ...]           (default .)
@@ -58,6 +60,10 @@ from typing import Iterator, NamedTuple
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_NAMED = 50  # paths named on stderr; the rest are only counted
 MAX_TAG_CHARS = 4096
+LONG_TAG = "tag longer than 4,096 characters"
+# An embedded image can be far longer than a tag may be. It is cut out before tags are read; it holds no
+# line break, so line numbers stay right.
+EMBEDDED = re.compile(r";base64,[A-Za-z0-9+/=%]+")
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "target", "build", "dist", "out", ".gradle", ".idea",
     ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", ".tox", ".next", ".nuxt", ".svelte-kit",
@@ -115,14 +121,16 @@ class Tag(NamedTuple):
     self_closing: bool
 
 
-def parse_tags(text: str, jsx: bool = False) -> Iterator[Tag]:
+def parse_tags(text: str, jsx: bool = False, unread: list | None = None) -> Iterator[Tag]:
     """Opening tags with attributes, in one left-to-right pass.
 
     Each tag is read up to the next '>' within MAX_TAG_CHARS. In JSX, a '>' inside {...} doesn't end
     the tag, so braces are balanced incrementally. The next search starts after the tag, so no text is
-    read twice and the cost stays linear in the file size.
+    read twice and the cost stays linear in the file size. The name and start of a tag that goes on past
+    MAX_TAG_CHARS are added to `unread`.
     """
     pos = 0
+    unread = [] if unread is None else unread
     while True:
         m = TAG_OPEN.search(text, pos)
         if not m:
@@ -132,12 +140,16 @@ def parse_tags(text: str, jsx: bool = False) -> Iterator[Tag]:
         stop = text.find(">", m.end(), limit)
         if stop < 0:
             pos = m.end()
+            if limit < len(text):  # else the file ends before the tag does
+                unread.append((name, m.start()))
             continue
         if jsx:
             balance = text.count("{", m.end(), stop) - text.count("}", m.end(), stop)
             while balance > 0:
                 nxt = text.find(">", stop + 1, limit)
                 if nxt < 0:
+                    if limit < len(text):
+                        unread.append((name, m.start()))
                     break
                 balance += text.count("{", stop + 1, nxt) - text.count("}", stop + 1, nxt)
                 stop = nxt
@@ -232,21 +244,23 @@ class Lines:
         return bisect.bisect_left(self.starts, index) + 1
 
 
-def scan_markup(path: str, text: str) -> Iterator[Hit]:
+def scan_markup(path: str, text: str, skipped: list | None = None) -> Iterator[Hit]:
     """Leads for one markup or template file, from its opening tags and the whole text.
 
     Comments are blanked first, so a commented-out tag is never reported. Capitalised tags are skipped
     outside plain HTML (they are components, whose markup is elsewhere). It also yields the page-title and
-    paste-blocked leads, which come from the whole text and not from one tag.
+    paste-blocked leads, which come from the whole text and not from one tag. A tag longer than MAX_TAG_CHARS,
+    embedded images not counted, goes to `skipped`.
     """
     import bisect
-    text = blank_comments(text)
+    text = EMBEDDED.sub(";base64,", blank_comments(text))
     lower_path = path.lower()
     jsx = lower_path.endswith((".jsx", ".tsx", ".astro") + SCRIPT_SUFFIXES)
     # Outside plain HTML, a capitalised tag is a component (<Button label=…>), not the HTML element.
     components_capitalised = not lower_path.endswith((".html", ".htm"))
     labelled_ids = {m.group(1) for m in LABEL_FOR.finditer(text)}
-    tags = list(parse_tags(text, jsx))
+    unread: list[tuple[str, int]] = []
+    tags = list(parse_tags(text, jsx, unread))
     label_spans = []
     for tag in tags:
         if tag.name.lower() == "label":
@@ -262,6 +276,9 @@ def scan_markup(path: str, text: str) -> Iterator[Hit]:
     # Script files (JSX, Next.js layouts) set the title by other means, such as metadata exports.
     full_page = not jsx and re.search(r"<html\b", text, re.IGNORECASE) is not None
     lines = Lines(text)
+    if skipped is not None:
+        skipped.extend((f"{path}:{lines.of(start)}", LONG_TAG) for name, start in unread
+                       if not (components_capitalised and name[0].isupper()))
     last_heading = 0
 
     for tag in tags:
@@ -350,7 +367,7 @@ def scan_style(path: str, text: str) -> Iterator[Hit]:
         yield Hit(path, lines.of(m.start()), "outline-none", "outline removed with no focus style in this file")
 
 
-def scan_text(path: str, text: str) -> list[Hit]:
+def scan_text(path: str, text: str, skipped: list | None = None) -> list[Hit]:
     """Leads for one file's text, picked by its suffix (style, markup or script), sorted by line.
 
     The <style> blocks of HTML, Vue and Svelte files are scanned as CSS with their lines offset.
@@ -360,7 +377,7 @@ def scan_text(path: str, text: str) -> list[Hit]:
     if lower.endswith(STYLE_SUFFIXES):
         hits.extend(scan_style(path, text))
     elif lower.endswith(MARKUP_SUFFIXES) or (lower.endswith(SCRIPT_SUFFIXES) and "<" in text):
-        hits.extend(scan_markup(path, text))
+        hits.extend(scan_markup(path, text, skipped))
         if lower.endswith((".html", ".htm", ".vue", ".svelte")):
             # Searched in the text itself: lower() can change its length, which moves every offset.
             pos = counted = offset = 0
@@ -454,7 +471,7 @@ def scan_file(path: str, skipped: list) -> list[Hit]:
     if text is None:
         skipped.append((path, reason))
         return []
-    return scan_text(path, text)
+    return scan_text(path, text, skipped)
 
 
 def read_list(name: str) -> list[str]:

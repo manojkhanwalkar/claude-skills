@@ -130,6 +130,17 @@ class ScannerFamilyTest(unittest.TestCase):
                 self.assertIn("# not scanned: src/__tests__/a.html: test file", err)
                 self.assertIn("# not scanned: src/b.test.html: test file", err)
 
+    def test_a_tag_too_long_to_read_is_named(self):
+        long = b"x" * 5000
+        self.write("web/page.html", b'<p>\n<script src="https://cdn.example.com/x.js" data-x="' + long + b'"></script>\n')
+        self.write("web/end.html", b"<p>\n<script " + b"x" * 100)  # the file ends first: no long tag
+        self.write("web/edge.html", b'<script src="/x.js" defer data-x="' + b"x" * 4000 + b'"></script>\n' + long)
+        for script in SCANNERS[1:]:
+            with self.subTest(scanner=script.name):
+                err = self.run_scanner(script, "web")[2]
+                self.assertIn("# not scanned: web/page.html:2: tag longer than 4,096 characters", err)
+                self.assertIn("# 1 path(s) not scanned: 1 tag longer than 4,096 characters\n", err)
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "needs a file system that takes any bytes in a name")
     def test_a_file_name_that_is_not_utf_8(self):
         self.write(b"a\xff.html")

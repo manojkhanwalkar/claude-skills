@@ -13,7 +13,8 @@ recommenders, DMA data combination, cross-border transfers):
   gpc-signal          handling of the Global Privacy Control / Do-Not-Track signal (good)
   consent-check       a consent-management call or gate (good - verify it runs first)
 
-Every hit is a lead: read the code. Prints file:line: kind: detail.
+Every hit is a lead: read the code. Prints file:line: kind: detail. A <script> tag longer than 4,096
+characters is not read, and is reported like a file that could not be scanned.
 
 Usage:
   scan_trackers.py [PATH ...]          (default .)
@@ -84,6 +85,7 @@ SCRIPT_OPEN = re.compile(r"<script\b", re.IGNORECASE)
 # The quotes are optional, as in minified HTML.
 SRC_ATTR = re.compile(r"\bsrc\s*=\s*['\"]?((?:https?:)?//[^'\"\s>]+)", re.IGNORECASE)
 MAX_TAG_CHARS = 4096
+LONG_TAG = "tag longer than 4,096 characters"
 INTEGRITY = re.compile(r"\bintegrity\s*=", re.IGNORECASE)
 DYNAMIC_SCRIPT = re.compile(r"createElement\(\s*['\"]script['\"]\s*\)|import\(\s*['\"]https?://")
 COOKIE_WRITE = re.compile(
@@ -114,25 +116,28 @@ class Hit(NamedTuple):
     detail: str
 
 
-def scan_scripts(path: str, text: str) -> Iterator[Hit]:
+def scan_scripts(path: str, text: str, skipped: list | None = None) -> Iterator[Hit]:
     """Third-party <script src> tags, also when the tag spans several lines.
 
     Finds each "<script" and reads up to the next ">" (bounded), and counts newlines
     from the previous tag on, so the cost is linear in the file size whatever the
-    markup looks like.
+    markup looks like. A longer tag goes to `skipped`.
     """
     counted, lineno = 0, 1  # tags come in order, so each newline is counted once
     for m in SCRIPT_OPEN.finditer(text):
-        end = text.find(">", m.end(), m.end() + MAX_TAG_CHARS)
+        limit = m.end() + MAX_TAG_CHARS
+        end = text.find(">", m.end(), limit)
+        lineno += text.count("\n", counted, m.start())
+        counted = m.start()
         if end < 0:
+            if skipped is not None and limit < len(text):  # else the file ends before the tag does
+                skipped.append((f"{path}:{lineno}", LONG_TAG))
             continue
         tag = text[m.start():end + 1]
         src = SRC_ATTR.search(tag)
         if not src or FIRST_PARTY_HOSTS.search(src.group(1)):
             continue
         host = src.group(1).split("//", 1)[1].split("/", 1)[0]
-        lineno += text.count("\n", counted, m.start())
-        counted = m.start()
         yield Hit(path, lineno, "third-party-script", host)
         if not INTEGRITY.search(tag):
             yield Hit(path, lineno, "no-sri", host)
@@ -220,11 +225,11 @@ def scan_file(path: str, skipped: list) -> Iterator[Hit]:
     if text is None:
         skipped.append((path, reason))
         return
-    yield from scan_text(path, text)
+    yield from scan_text(path, text, skipped)
 
 
-def scan_text(path: str, text: str) -> Iterator[Hit]:
-    hits = list(scan_scripts(path, text))
+def scan_text(path: str, text: str, skipped: list | None = None) -> Iterator[Hit]:
+    hits = list(scan_scripts(path, text, skipped))
     for lineno, line in enumerate(text.splitlines(), start=1):
         hits.extend(scan_line(path, lineno, line))
     yield from sorted(hits, key=lambda h: h.line)

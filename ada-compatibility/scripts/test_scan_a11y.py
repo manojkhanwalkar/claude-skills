@@ -136,6 +136,22 @@ class FrameworkBindingTest(unittest.TestCase):
                            ("el.addEventListener('paste', (e) => e.preventDefault());", "a.js")):
             self.assertIn("paste-blocked", kinds(body, path, page=False), body)
 
+    def test_an_embedded_image_does_not_hide_its_tag(self):
+        data = "data:image/png;base64," + "iVBORw0KGgo/+" * 2000 + "=="
+        skipped = []
+        hits = a.scan_text("a.vue", f'<p>\n<img src="{data}">\n<button><img src="{data}" alt="">\n</button>'
+                                    f'<img src={data} alt=x>', skipped)
+        self.assertEqual([(h.line, h.kind) for h in hits], [(2, "img-alt"), (3, "button-name")])
+        self.assertEqual(skipped, [])
+
+    def test_a_tag_too_long_to_read_is_noted(self):
+        long = "x" * 5000
+        skipped = []
+        text = (f'<Card t="{long}" />\n<img t="{long}" />\n<input onChange={{() => {{ f(1); {long} }}}} aria-label="q" />\n'
+                "if (i <n) {}")  # a component, an <img>, a tag cut at its first ">", and no tag at all
+        a.scan_text("c.tsx", text, skipped)
+        self.assertEqual(skipped, [("c.tsx:2", a.LONG_TAG), ("c.tsx:3", a.LONG_TAG)])
+
     def test_script_files_are_not_checked_for_a_title(self):
         layout = 'export default function L({ children }) { return <html lang="en"><body>{children}</body></html>; }'
         self.assertEqual(kinds(layout, "app/layout.tsx", page=False), [])

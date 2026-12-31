@@ -75,9 +75,28 @@ class MarkupTest(unittest.TestCase):
                 best = min(best, time.process_time() - start)
             return best
 
-        for unit in ("<img ", '<img ">" "'):
+        for unit in ("<img ", '<img ">" ', "<img ;base64,"):
             with self.subTest(unit=unit):
-                self.assertLess(cost(unit, 8_000), 8 * cost(unit, 2_000) + 0.05)
+                self.assertLess(cost(unit, 4_000), 8 * cost(unit, 1_000) + 0.02)
+
+    def test_an_embedded_image_does_not_hide_its_tag(self):
+        data = "data:image/png;base64," + "iVBORw0KGgo/+" * 2000 + "=="
+        for path, tag in (("a.html", f'<img src="{data}">'), ("a.html", f"<img src='{data}' alt='>'>"),
+                          ("a.html", f"<img src={data} alt=x>"), ("c.tsx", f"<img src={{`{data}`}} />"),
+                          ("a.html", f'<img style="background:url({data})" src=a.png>')):
+            with self.subTest(tag=tag.replace(data, "…")):
+                skipped = []
+                hits = u.scan_text(path, f"<p>\n{tag}\n<img src=b.png loading=lazy>", skipped)
+                self.assertEqual([(h.line, h.kind) for h in hits],
+                                 [(2, "img-no-size"), (2, "img-loading-unset"), (3, "img-no-size")])
+                self.assertEqual(skipped, [])
+        sized = f'<img src="{data}" width=1 height=1 loading=lazy>'  # what follows the image is still read
+        self.assertEqual(kinds(sized), [])
+
+    def test_a_long_component_is_not_an_unread_tag(self):
+        skipped = []
+        u.scan_text("c.tsx", '<Script x="' + "x" * 5000 + '" />\n<img x="' + "x" * 5000 + '" />', skipped)
+        self.assertEqual([path for path, _ in skipped], ["c.tsx:2"])
 
     def test_a_tag_inside_an_attribute_is_not_a_tag(self):
         self.assertEqual(kinds('<iframe loading="lazy" srcdoc="<img src=a>"></iframe><img src=a loading=lazy>'),
@@ -193,6 +212,7 @@ class PathsAndCliTest(unittest.TestCase):
         for root in (app, os.path.join("..", "test", "app")):
             hits = u.scan_paths([root, os.path.join(root, "sub", "x.html")])  # overlapping: one lead
             self.assertEqual([h.path for h in hits], [os.path.join("..", "test", "app", "sub", "x.html")], root)
+            self.assertEqual(len(u.scan_paths([os.path.join(root, "sub", "x.html")])), 1)  # a file on its own
         os.chdir("..")
         self.assertEqual(u.scan_paths(["src/__tests__/a.html", "test/app/sub/x.html"]), [])  # as git lists them
 

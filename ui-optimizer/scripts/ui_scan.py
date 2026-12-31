@@ -19,8 +19,9 @@ Kinds:
                      namespace, @mui/icons-material, antd) instead of the parts used
 
 Bound attributes count as the attribute (:width, v-bind:width, [width], [attr.width]).
-Test files (*.test.*, *.spec.*, test, tests, __tests__, __mocks__ folders) are skipped, and a
-tag longer than 4,096 characters is not read.
+Test files (*.test.*, *.spec.*, test, tests, __tests__, __mocks__ folders) are skipped. A tag longer
+than 4,096 characters, not counting base64 data in it, is not read, and is reported like a file that
+could not be scanned.
 
 Usage:
   ui_scan.py [PATH ...]            (default .)
@@ -68,6 +69,10 @@ STYLE = (".css", ".scss", ".sass", ".less")
 TAG_OPEN = re.compile(r"<(img|iframe|script)\b", re.IGNORECASE)
 TAG_REST = re.compile(r"""((?:"[^"]*"|'[^']*'|\{[^}]*\}|[^>"'{])*)>""")
 MAX_TAG_CHARS = 4096  # without a bound, many unclosed tags take quadratic time
+LONG_TAG = "tag longer than 4,096 characters"
+# An embedded image can be far longer than a tag may be. It is cut out before tags are read; it holds no
+# line break, so line numbers stay right.
+EMBEDDED = re.compile(r";base64,[A-Za-z0-9+/=%]+")
 COMPONENT_FILES = (".jsx", ".tsx", ".vue", ".svelte", ".astro")
 ATTR = re.compile(r"""(?:^|\s)(?:v-bind:|v-on:|:|@|#|\*|\(|\[\(?(?:attr\.)?)?([a-zA-Z_][\w.-]*)\)?\]?\s*(?:=\s*("[^"]*"|'[^']*'|\{[^}]*\}|[^\s>]+))?""")
 # Not \s at the start: it would also take the blank lines above, and the lead would name the first of them.
@@ -116,9 +121,11 @@ def liner(text: str):
     return lambda pos: bisect.bisect_left(newlines, pos) + 1
 
 
-def scan_markup(path: str, text: str) -> list[Hit]:
-    """Leads from <img>, <iframe> and <script> tags; capitalised framework components are skipped in component files."""
+def scan_markup(path: str, text: str, skipped: list | None = None) -> list[Hit]:
+    """Leads from <img>, <iframe> and <script> tags; capitalised framework components are skipped in component
+    files. A tag longer than MAX_TAG_CHARS, embedded images not counted, goes to `skipped`."""
     hits = []
+    text = EMBEDDED.sub(";base64,", text)
     components = path.lower().endswith(COMPONENT_FILES)
     line_at = liner(text)
     pos = 0
@@ -126,10 +133,12 @@ def scan_markup(path: str, text: str) -> list[Hit]:
         limit = m.end() + MAX_TAG_CHARS
         rest = TAG_REST.match(text, m.end(), limit) if text.find(">", m.end(), limit) >= 0 else None
         pos = rest.end() if rest else m.end()
-        if not rest:
-            continue
         if components and m.group(1)[0].isupper():
             continue  # a framework component such as next/script <Script> or <Img>, not the HTML tag
+        if not rest:
+            if skipped is not None and limit < len(text):  # else the file ends before the tag does
+                skipped.append((f"{path}:{line_at(m.start())}", LONG_TAG))
+            continue
         name, a = m.group(1).lower(), attrs(rest.group(1))
         line = line_at(m.start())
         if name == "img":
@@ -164,12 +173,12 @@ def scan_script(path: str, text: str) -> list[Hit]:
             for m in WHOLE_LIB.finditer(text)]
 
 
-def scan_text(path: str, text: str) -> list[Hit]:
+def scan_text(path: str, text: str, skipped: list | None = None) -> list[Hit]:
     """Leads for one text file, from the checks for its suffix (markup, style and script)."""
     lower = path.lower()
     hits: list[Hit] = []
     if lower.endswith(MARKUP):
-        hits += scan_markup(path, text)
+        hits += scan_markup(path, text, skipped)
     if lower.endswith(STYLE):
         hits += scan_style(path, text)
     if lower.endswith((".html", ".htm", ".vue", ".svelte", ".astro")):
@@ -313,7 +322,7 @@ def scan_paths(paths: list[str], max_kib: int = 200, max_svg_kib: int = 50, max_
             if text is None:
                 skipped.append((rel, reason))
             else:
-                hits += scan_text(rel, text)
+                hits += scan_text(rel, text, skipped)
     return hits
 
 
