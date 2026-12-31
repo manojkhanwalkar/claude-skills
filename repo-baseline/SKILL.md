@@ -22,7 +22,7 @@ In this order: the user's own rules (`~/.claude/CLAUDE.md` and the files it poin
 
 ## Phase 1 – Read the repository
 
-Read the default branch (`git show origin/<default>:<path>` after checking it is current with `git ls-remote`, or `gh api repos/<r>/contents/<path>`), not the working tree. Detect the stacks from the build files: they decide which items apply.
+Read the default branch, not the working tree: `git show origin/<default>:<path>` when `git ls-remote` shows the local ref is current, else `gh api repos/<r>/contents/<path>` (no fetch without `--fix`). Detect the stacks from the build files: they decide which items apply.
 
 | Item | Applies when | Look for |
 |---|---|---|
