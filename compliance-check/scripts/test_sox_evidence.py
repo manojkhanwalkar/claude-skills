@@ -527,6 +527,20 @@ class PushedInThePeriodTest(unittest.TestCase):
         later = ("z", "2026-04-05", [(9, "2026-04-05", "main")])
         self.assertEqual(self.result(self.gather(HistoryGh([x, later, n, p, o]))), ([], []))
 
+    def test_the_first_day_of_the_period_is_in_it(self):
+        today = TODAY.isoformat()
+        # Merged on the first day, whatever date the commit carries: the walk goes on below it.
+        merged = HistoryGh([("a", OLD_DAY, [(1, SINCE, "main")]), ("x", OLD_DAY, [])])
+        flagged, gaps = self.result(self.gather(merged, today))
+        self.assertEqual((flagged, len(gaps)), ([], 1))
+        self.assertIn("stopped at x,", gaps[0])
+        # A commit below dated the first day places the older-dated push above it in the period.
+        dated = HistoryGh([("x", OLD_DAY, []), ("p", SINCE, [(2, "2025-12-01", "release")]),
+                           ("o", "2025-12-01", [(3, "2025-12-01", "main")])])
+        flagged, gaps = self.result(self.gather(dated, today))
+        self.assertIn("x", flagged)
+        self.assertEqual([g for g in gaps if "stopped at x," in g], [])
+
     def test_an_old_date_with_a_pull_request(self):
         today = TODAY.isoformat()
         o = ("o", "2025-12-01", [(3, "2025-12-01", "main")])

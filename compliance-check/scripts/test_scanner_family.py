@@ -90,6 +90,21 @@ class ScannerFamilyTest(unittest.TestCase):
                 self.assertIn("link.html: not a regular file", err)
                 self.assertIn("# 3 path(s) not scanned", err)
 
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root POSIX user")
+    def test_a_folder_that_cannot_be_read_is_named(self):
+        self.write("web/page.html")
+        self.write("web/closed/page.html")
+        closed = self.root / "web" / "closed"
+        os.chmod(closed, 0)
+        try:
+            for script in SCANNERS:
+                with self.subTest(scanner=script.name):
+                    code, leads, err = self.run_scanner(script, "web")
+                    self.assertEqual((code, set(leads)), (0, {"web/page.html"}))
+                    self.assertRegex(err, r"# not scanned: \S*web/closed: unreadable folder")
+        finally:
+            os.chmod(closed, 0o700)
+
     def test_many_files_that_cannot_be_read_are_counted_not_all_named(self):
         for n in range(300):
             self.write(f"many/b{n}.html", b"\0")

@@ -20,8 +20,8 @@ Kinds:
 
 Bound attributes count as the attribute (:width, v-bind:width, [width], [attr.width]).
 Test files (*.test.*, *.spec.*, test, tests, __tests__, __mocks__ folders) are skipped. A tag longer
-than 4,096 characters, not counting base64 data in it, is not read, and is reported like a file that
-could not be scanned.
+than 4,096 characters, not counting base64 data in it, is not read, nor is one with an unpaired quote or
+brace; both are reported like a file that could not be scanned.
 
 Usage:
   ui_scan.py [PATH ...]            (default .)
@@ -70,6 +70,7 @@ TAG_OPEN = re.compile(r"<(img|iframe|script)\b", re.IGNORECASE)
 TAG_REST = re.compile(r"""((?:"[^"]*"|'[^']*'|\{[^}]*\}|[^>"'{])*)>""")
 MAX_TAG_CHARS = 4096  # without a bound, many unclosed tags take quadratic time
 LONG_TAG = "tag longer than 4,096 characters"
+UNREAD_TAG = "tag could not be read"  # it has a ">" in reach, so a quote or brace in it isn't closed there
 # An embedded image can be far longer than a tag may be. It is cut out before tags are read; it holds no
 # line break, so line numbers stay right.
 EMBEDDED = re.compile(r";base64,[A-Za-z0-9+/=%]+")
@@ -124,7 +125,8 @@ def liner(text: str):
 
 def scan_markup(path: str, text: str, skipped: list | None = None) -> list[Hit]:
     """Leads from <img>, <iframe> and <script> tags; capitalised framework components are skipped in component
-    files. A tag longer than MAX_TAG_CHARS, embedded images not counted, goes to `skipped`."""
+    files. A tag longer than MAX_TAG_CHARS, embedded images not counted, or one that can't be read goes
+    to `skipped`."""
     hits = []
     text = EMBEDDED.sub(";base64,", text)
     components = path.lower().endswith(COMPONENT_FILES)
@@ -132,13 +134,14 @@ def scan_markup(path: str, text: str, skipped: list | None = None) -> list[Hit]:
     pos = 0
     while (m := TAG_OPEN.search(text, pos)):
         limit = m.end() + MAX_TAG_CHARS
-        rest = TAG_REST.match(text, m.end(), limit) if text.find(">", m.end(), limit) >= 0 else None
+        closed = text.find(">", m.end(), limit) >= 0
+        rest = TAG_REST.match(text, m.end(), limit) if closed else None
         pos = rest.end() if rest else m.end()
         if components and m.group(1)[0].isupper():
             continue  # a framework component such as next/script <Script> or <Img>, not the HTML tag
         if not rest:
-            if skipped is not None and limit < len(text):  # else the file ends before the tag does
-                skipped.append((f"{path}:{line_at(m.start())}", LONG_TAG))
+            if skipped is not None and (closed or limit < len(text)):  # else the file ends before the tag does
+                skipped.append((f"{path}:{line_at(m.start())}", UNREAD_TAG if closed else LONG_TAG))
             continue
         name, a = m.group(1).lower(), attrs(rest.group(1))
         line = line_at(m.start())

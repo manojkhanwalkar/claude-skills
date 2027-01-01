@@ -248,7 +248,8 @@ class ScanHistoryTest(unittest.TestCase):
         self.assertEqual([(f["paths"], f["in_head"]) for f in expected], [(["b/a.conv"], True)] * 2)
         for name, value in [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("diff.dstPrefix", "zz/"),
                             ("diff.interHunkContext", "9"), ("diff.conv.textconv", str(converter)),
-                            ("diff.external", "/bin/true"), ("diff.relative", "true")]:
+                            ("diff.external", "/bin/true"), ("diff.relative", "true"), ("color.ui", "always"),
+                            ("color.diff", "always")]:
             with self.subTest(config=name):
                 git(self.repo, "config", name, value)
                 self.assertEqual(self.scan(), expected)

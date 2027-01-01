@@ -98,6 +98,15 @@ class MarkupTest(unittest.TestCase):
         u.scan_text("c.tsx", '<Script x="' + "x" * 5000 + '" />\n<img x="' + "x" * 5000 + '" />', skipped)
         self.assertEqual([path for path, _ in skipped], ["c.tsx:2"])
 
+    def test_a_tag_with_an_unpaired_quote_or_brace_is_named_for_what_it_is(self):
+        # In a short file and in one that goes on past the limit: neither tag is too long.
+        for tag in ("<img alt=it's src=a.png>", "<img width={w src=a.png>"):
+            for after in ("", "<p>text</p>\n" * 500):
+                with self.subTest(tag=tag, after=bool(after)):
+                    skipped = []
+                    self.assertEqual(u.scan_text("a.tsx", f"<p>\n{tag}\n{after}", skipped), [])
+                    self.assertEqual(skipped, [("a.tsx:2", "tag could not be read")])
+
     def test_a_tag_inside_an_attribute_is_not_a_tag(self):
         self.assertEqual(kinds('<iframe loading="lazy" srcdoc="<img src=a>"></iframe><img src=a loading=lazy>'),
                          ["img-no-size"])
