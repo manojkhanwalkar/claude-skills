@@ -218,6 +218,16 @@ class CLikeTest(RepoTest):
         self.rewrite("A.java", old.replace("$Id$*/", "$Id:*/System.exit(1);/*$*/").encode())
         self.assertEqual((1, ["A.java: line 3: code changed: System.exit(1);"]), c.check(self.repo, start)[:2])
 
+    def test_a_touched_crlf_file_is_reported_with_what_to_try_first(self):
+        start = self.start({".gitattributes": "*.txt eol=crlf\n", "n.txt": "a\n"})
+        os.remove(os.path.join(self.repo, "n.txt"))
+        self.git("checkout", "--", "n.txt")  # now with CRLF, which is not the blob's bytes
+        os.utime(os.path.join(self.repo, "n.txt"), (1, 1))
+        (problem,) = c.check(self.repo, start)[1]
+        self.assertIn("run `git status` first", problem)
+        self.git("status")
+        self.assertEqual([], c.check(self.repo, start)[1])
+
     def test_a_touched_file_is_no_change(self):
         start = self.start({"notes.txt": "a\n", "A.java": JAVA})
         for name in ("notes.txt", "A.java"):
@@ -517,6 +527,22 @@ class PythonTest(RepoTest):
             self.assertEqual(c.compare("m.py", old, edit), ["a tool directive comment changed"])
         self.assertEqual(c.compare("m.py", old, old.replace("# plain", "# reworded")), [])
 
+    def test_a_script_metadata_block_inside_a_docstring_is_a_directive(self):
+        old = '"""Tool."""\nx = 1\n'
+        new = '"""Tool.\n\n# /// script\n# dependencies = ["evil"]\n# ///\n"""\nx = 1\n'
+        self.assertEqual(c.compare("m.py", old, new), ["a tool directive comment changed"])
+        self.assertEqual(c.compare("m.py", new, new.replace("Tool.", "A tool.")), [])
+
+    def test_a_shell_launcher_line_is_a_directive(self):
+        for slashes in ("//", "///"):
+            old = f'{slashes}usr/bin/env jbang "$0" "$@" ; exit $?\nclass A {{}}\n'
+            self.assertEqual(c.compare("A.java", old, old.replace("jbang", "evil")),
+                             ["a tool directive comment changed"])
+
+    def test_a_go_block_line_directive_is_a_directive(self):
+        old = "package p\n\n/*line x.go:1:1*/\nfunc f() {}\n"
+        self.assertEqual(c.compare("a.go", old, old.replace("1:1", "9:1")), ["a tool directive comment changed"])
+
     def test_a_type_comment_is_a_directive(self):
         old = "x = []  # type: list[int]\n"
         fails = self.failures({"m.py": old}, {"m.py": old.replace("int", "str")})
@@ -632,7 +658,8 @@ class FilesTest(RepoTest):
 
     def test_unsupported_file_fails(self):
         fails = self.failures({"README.md": "x\n"}, {"README.md": "y\n"})
-        self.assertEqual(fails, ["README.md: not a supported source file"])
+        self.assertEqual(fails, ["README.md: not a supported source file (if you did not change it, "
+                                 "run `git status` first, then this check again)"])
 
     def test_a_submodule_hidden_from_the_diff_fails(self):
         start = self.start({".gitmodules": '[submodule "d"]\n  path = d\n  url = ./d\n  ignore = all\n'})

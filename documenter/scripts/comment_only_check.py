@@ -89,7 +89,8 @@ MAX_NESTING = 40  # strings inside interpolations inside strings
 # These reach a line further down, where a new comment would push the code out of reach.
 NEXT_LINE = re.compile(r"next-?line|disable[-:]next|ignore next|nosemgrep|codeql|gitleaks:allow|deno-lint-ignore")
 DIRECTIVE = re.compile(
-    r"^(?:#!|//go:|//line |//export |//extern |//\s*\+[\w./-]+|///\s*<(?:reference|amd)"
+    r"^(?:#!|//go:|//line |/\*line |//export |//extern |//\s*\+[\w./-]+|///\s*<(?:reference|amd)"
+    r"|///?usr/bin/env\b"  # JBang's first line, which a shell runs when the file is executed
     r"|//[a-z0-9]+:[a-z0-9]"  # Go's general form, such as //easyjson:json or //lint:ignore
     # JBang
     r"|//(?:DEPS|GAV|REPOS|SOURCES|FILES|JAVA|KOTLIN|GROOVY|MAIN|MODULE|MANIFEST|JAVAAGENT|PREVIEW|CDS"
@@ -566,7 +567,11 @@ def compare(path, old, new):
         except (SyntaxError, ValueError, tokenize.TokenError) as e:
             return [f"does not parse ({e.__class__.__name__}); check it by eye"]
         problems = [] if old_shape[0] == new_shape[0] else ["code changed (syntax tree differs)"]
-        return problems + _directive_problems(old_shape[1], new_shape[1], not problems)
+        problems += _directive_problems(old_shape[1], new_shape[1], not problems)
+        # "uv run" reads the raw text, so a block counts in a docstring too, which the shapes leave out.
+        if not problems and _SCRIPT_BLOCK.findall(old) != _SCRIPT_BLOCK.findall(new):
+            problems = ["a tool directive comment changed"]
+        return problems
     if path.endswith(".go") and re.search(r'^import\s+"C"', old, re.M) and old != new:
         return ['cgo file: the comment above import "C" is C code; check it by eye']
     sides = []
@@ -617,7 +622,10 @@ def check(repo, start):
         elif status not in "AM":
             failures.append(f"{path}: changed in an unexpected way (git status {status})")
         elif not kind(path) and os.path.basename(path) not in PACKAGE_DOC:
-            failures.append(f"{path}: not a supported source file")
+            # Such a file that was only touched is listed until the index is refreshed, if its bytes are not
+            # the START blob's (eol=crlf, a clean filter).
+            hint = " (if you did not change it, run `git status` first, then this check again)"
+            failures.append(f"{path}: not a supported source file{hint if status == 'M' else ''}")
         else:
             with open(os.path.join(repo, path), "rb") as f:
                 new = _text(f.read(), path)
