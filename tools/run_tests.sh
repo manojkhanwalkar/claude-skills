@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs every skill script's unit tests (and the validator's) under coverage, combines the results,
-# and fails below the coverage gate. A Python file in a folder with no tests fails the run too, so
-# a new script can't slip past the gate. Run from the repository root:
+# and fails when the total or any one file is below the coverage gate (a small untested script barely
+# moves the total). A Python file in a folder with no tests fails the run too, so a new script can't
+# slip past the gate. Run from the repository root:
 #   python3 -m pip install -r tools/requirements.txt && tools/run_tests.sh
 set -euo pipefail
 GATE="${COVERAGE_GATE:-95}"
@@ -30,4 +31,14 @@ done < <(git ls-files '*test_*.py' | xargs -r -n1 dirname | sort -u)
 
 python3 -m coverage combine --quiet --data-file="$ROOT/.coverage"
 trap - EXIT
-python3 -m coverage report --data-file="$ROOT/.coverage" --fail-under="$GATE"
+failed=0
+python3 -m coverage report --data-file="$ROOT/.coverage" --fail-under="$GATE" || failed=1
+python3 -m coverage json --quiet --data-file="$ROOT/.coverage" -o - | python3 -c '
+import json, sys
+gate = float(sys.argv[1])
+files = {name: f["summary"]["percent_covered"] for name, f in json.load(sys.stdin)["files"].items()}
+low = {name: percent for name, percent in sorted(files.items()) if percent < gate}
+for name, percent in low.items():
+    print(f"{name}: {percent:.1f}% covered, below the {gate:g}% every file needs", file=sys.stderr)
+sys.exit(1 if low else 0)' "$GATE" || failed=1
+exit "$failed"

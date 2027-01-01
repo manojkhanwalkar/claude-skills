@@ -2,9 +2,11 @@
 import datetime as dt
 import hashlib
 import io
+import itertools
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -32,8 +34,8 @@ class FakeGh(sx.Gh):
     def api(self, path, paginate=False):
         self.calls.append(path)
         for key, value in self.api_map.items():
-            # The bare repository path matches only itself; other keys match as substrings.
-            if key == path or (key != f"repos/{REPO}" and key in path):
+            # The paths of the repository and the branch match only themselves; other keys match as substrings.
+            if key == path or (key not in (f"repos/{REPO}", f"repos/{REPO}/branches/main") and key in path):
                 if isinstance(value, Exception):
                     raise value
                 return value
@@ -62,10 +64,10 @@ def review(login, at="2026-02-01T09:00:00Z", state="APPROVED", commit="h1"):
             "commit": {"oid": commit} if commit else None}
 
 
-def commit(sha, parents=(), verified=False):
+def commit(sha, parents=(), verified=False, day="2026-02-01"):
     # The commits API shape, including the author's name and email that the pack must drop.
     return {"sha": sha, "parents": [{"sha": p} for p in parents], "author": {"login": "dev"},
-            "commit": {"verification": {"verified": verified},
+            "commit": {"verification": {"verified": verified}, "committer": {"date": f"{day}T00:00:00Z"},
                        "author": {"name": "Dev Person", "email": "dev@example.com"}}}
 
 
@@ -108,6 +110,11 @@ class BranchControlsTest(unittest.TestCase):
         weak = dict(self.STRONG, required_pull_request_reviews={"required_approving_review_count": 1})
         self.assertEqual(ids(self.check(weak, [])), [("SOX-CM2", "Medium", "branch main")])
 
+    def test_code_owner_reviews_under_classic_protection(self):
+        for value in (True, False):
+            p = dict(self.STRONG, required_pull_request_reviews={"require_code_owner_reviews": value})
+            self.assertIs(sx.branch_controls(p, [])["code_owners"], value)
+
     def test_status_checks_by_checks_list(self):
         p = dict(self.STRONG, required_status_checks={"checks": [{"context": "ci"}]})
         self.assertTrue(sx.branch_controls(p, [])["status_checks"])
@@ -142,6 +149,20 @@ class ChangeTest(unittest.TestCase):
         pack, _ = self.run_check([pr(2, reviews=reviews)])
         self.assertEqual(ids(pack), [("SOX-CM8", "High", "PR #2")])
 
+    def test_a_later_change_request_withdraws_the_approval(self):
+        approve = review("rev", at="2026-02-01T08:00:00Z")
+        refuse = review("rev", at="2026-02-01T09:00:00Z", state="CHANGES_REQUESTED")
+        for reviews in ([approve, refuse], [refuse, approve]):  # gh's order isn't relied on
+            pack, rows = self.run_check([pr(2, reviews=reviews)])
+            self.assertEqual(ids(pack), [("SOX-CM8", "High", "PR #2")])
+            self.assertEqual(rows[0]["approvers"], [])
+        for extra in (review("rev", at="2026-02-01T09:30:00Z"), review("other", at="2026-02-01T08:30:00Z")):
+            self.assertEqual(self.run_check([pr(2, reviews=[approve, refuse, extra])])[0].exceptions, [])
+        # A comment, or a change request after the merge, takes nothing back.
+        for state, at in (("COMMENTED", "2026-02-01T09:00:00Z"), ("CHANGES_REQUESTED", "2026-02-02T00:00:00Z")):
+            later = review("rev", at=at, state=state)
+            self.assertEqual(self.run_check([pr(2, reviews=[approve, later])])[0].exceptions, [])
+
     def test_extra_bot_logins(self):
         pack, _ = self.run_check([pr(2, reviews=[review("approve-app")])], bots=sx.KNOWN_BOTS | {"approve-app"})
         self.assertEqual(ids(pack), [("SOX-CM8", "High", "PR #2")])
@@ -175,18 +196,6 @@ class ChangeTest(unittest.TestCase):
         self.assertEqual(slim["reviews"][0]["author"], {"login": "rev"})
         self.assertNotIn("Dev Person", json.dumps(slim))
         self.assertEqual(sx.minimise_pr({"number": 1})["author"], {"login": None})
-
-
-class MainlineTest(unittest.TestCase):
-    def test_first_parent_chain_skips_merged_branch_commits(self):
-        commits = [commit("M", ["B", "F2"]), commit("F2", ["F1"]), commit("B", ["A"]), commit("F1", ["A"]),
-                   commit("A", ["outside"])]
-        self.assertEqual([c["sha"] for c in sx.mainline(commits)], ["M", "B", "A"])
-        self.assertEqual(sx.mainline([]), [])
-        self.assertEqual([c["sha"] for c in sx.mainline([commit("R")])], ["R"])
-
-    def test_cycle_in_bad_data_terminates(self):
-        self.assertEqual(len(sx.mainline([commit("X", ["Y"]), commit("Y", ["X"])])), 2)
 
 
 class EnvironmentTest(unittest.TestCase):
@@ -224,6 +233,19 @@ class OperationsTest(unittest.TestCase):
         rows = sx.check_runs(pack, runs)
         self.assertEqual(ids(pack), [("SOX-OPS1", "Medium", "workflow nightly")])
         self.assertEqual({r["workflow"]: r["failures"] for r in rows}, {"ci": 1, "nightly": 1, "recover": 1})
+
+    def test_every_failing_conclusion_counts(self):
+        for conclusion in ("failure", "timed_out", "startup_failure"):
+            pack = sx.Pack()
+            rows = sx.check_runs(pack, [{"name": "nightly", "event": "schedule", "conclusion": conclusion}])
+            self.assertEqual((ids(pack), rows[0]["failures"]), ([("SOX-OPS1", "Medium", "workflow nightly")], 1))
+
+    def test_a_run_in_progress_does_not_hide_the_failure_before_it(self):
+        runs = [{"name": "nightly", "event": "schedule", "conclusion": "failure", "created_at": "2026-01-01"},
+                {"name": "nightly", "event": "schedule", "conclusion": None, "created_at": "2026-01-02"}]
+        pack = sx.Pack()
+        sx.check_runs(pack, runs)
+        self.assertEqual(ids(pack), [("SOX-OPS1", "Medium", "workflow nightly")])
 
     def test_retention_gap(self):
         since = dt.date(2026, 1, 1)
@@ -285,11 +307,12 @@ def full_fake(api=None, cli=None):
                                                          "bypass_mode": "always"}]},
         # Mainline: L1 (a local merge, no PR) -> M1 (PR 11's squash) -> D1 (direct push) -> R1 (rebased PR 12).
         # F1 came in as L1's second parent and is never looked up.
+        f"repos/{REPO}/branches/main": {"commit": {"sha": L1}},
         f"repos/{REPO}/commits?sha=main": [commit(L1, [M1, F1]), commit(F1, [R1]), commit(M1, [D1], True),
                                            commit(D1, [R1]), commit(R1, [])],
         f"commits/{L1}/pulls": [],
         f"commits/{D1}/pulls": [],
-        f"commits/{R1}/pulls": [{"number": 12, "merged_at": "2026-02-01"}],
+        f"commits/{R1}/pulls": [{"number": 12, "merged_at": "2026-02-01", "base": {"ref": "main"}}],
         f"commits/{E1}/pulls": sx.GhError("HTTP 500"),
         f"repos/{REPO}/environments": [{"name": "Production EU", "deployment_branch_policy": {"p": 1},
                                         "protection_rules": [{"type": "required_reviewers", "prevent_self_review": True,
@@ -300,6 +323,7 @@ def full_fake(api=None, cli=None):
             {"id": 2, "sha": D1, "created_at": "2026-02-02T00:00:00Z"},
             {"id": 3, "sha": E1, "created_at": "2026-02-03T00:00:00Z"},
             {"id": 4, "sha": "zz" * 20, "created_at": "2025-12-01T00:00:00Z"},
+            {"id": 5, "sha": D1, "created_at": "2026-04-01T00:00:00Z"},
         ],
         f"repos/{REPO}/releases": [],
         f"repos/{REPO}/actions/runs": [
@@ -342,7 +366,8 @@ class GatherAllTest(unittest.TestCase):
             self.assertIn(expected, got)
         self.assertNotIn(("SOX-CM8", "High", f"commit {R1[:12]}"), got)  # rebase-merged via PR 12
         self.assertFalse(any(F1 in str(c) for c in gh.calls))  # branch commit reached main via L1
-        self.assertFalse(any("deployment 4" in e["item"] for e in pack.exceptions))  # outside the period
+        for outside in ("deployment 4", "deployment 5"):  # before and after the period
+            self.assertFalse(any(outside in e["item"] for e in pack.exceptions))
         self.assertFalse(any("staging" in e["item"] for e in pack.exceptions))  # filtered by --environment
         self.assertTrue(any(f"{E1[:12]}: PR lookup failed" in g for g in pack.gaps))
         self.assertEqual(pack.evidence["access"]["listing"]["admin"], ["boss"])
@@ -351,6 +376,22 @@ class GatherAllTest(unittest.TestCase):
         self.assertEqual(pr_call[pr_call.index("--base") + 1], "main")
         self.assertNotIn("Dev Person", json.dumps(pack.evidence))
         self.assertNotIn("dev@example.com", json.dumps(pack.evidence))
+
+    def test_hidden_bypass_actors_are_a_gap(self):
+        def gaps(ruleset):
+            pack = self.gather(full_fake(api={f"repos/{REPO}/rulesets/77": ruleset}))
+            return [g for g in pack.gaps if "ruleset_77" in g]
+        self.assertEqual(gaps({"name": "main rules"}),
+                         ["change/ruleset_77: bypass actors not visible (needs admin)"])
+        self.assertEqual(gaps({"name": "main rules", "bypass_actors": []}), [])
+        self.assertEqual(len(gaps(sx.GhError("HTTP 403"))), 1)
+
+    def test_the_clone_token_is_not_kept(self):
+        gh = full_fake()
+        gh.api_map[f"repos/{REPO}"] = {"default_branch": "main", "visibility": "private", "temp_clone_token": "SENTINEL"}
+        pack = self.gather(gh)
+        self.assertNotIn("SENTINEL", json.dumps(pack.evidence))
+        self.assertEqual(pack.evidence["repo"]["meta"], {"default_branch": "main", "visibility": "private"})
 
     def test_unreadable_protection_is_a_gap_not_a_finding(self):
         gh = full_fake(api={f"repos/{REPO}/branches/main/protection": sx.GhError("HTTP 403: Must have admin"),
@@ -381,6 +422,334 @@ class GatherAllTest(unittest.TestCase):
         for text in ("1000 PRs listed", "stopped PR lookups at 0", "at most 1000 runs", "500 issues listed"):
             self.assertTrue(any(text in g for g in pack.gaps), text)
         self.assertFalse(any(e["item"].startswith("commit ") for e in pack.exceptions))
+
+
+class HistoryGh(FakeGh):
+    """A default branch given as pushes, newest first: (sha, committer date, merged PRs, second parent).
+
+    It lists commits as GitHub does (seen on two public repositories): newest first by committer date, and
+    with `since` it stops at an older commit, so what lies below that one is missing even when it is newer.
+    """
+
+    def __init__(self, pushes, side=()):
+        base = full_fake()
+        super().__init__({k: v for k, v in base.api_map.items() if "commits" not in k and "deployments" not in k},
+                         {**base.cli_map, "pr": []})
+        self.history = {sha: commit(sha, parents, day=day) for sha, day, parents in side}
+        self.pulls = {}
+        for i, (sha, day, prs, *second) in enumerate(pushes):
+            below = [pushes[i + 1][0]] if i + 1 < len(pushes) else []
+            self.history[sha] = commit(sha, below + second, day=day)
+            self.pulls[sha] = [{"number": n, "merged_at": f"{at}T00:00:00Z", "base": {"ref": ref}} for n, at, ref in prs]
+        self.head = pushes[0][0]
+
+    def api(self, path, paginate=False):
+        listing = re.fullmatch(rf"repos/{REPO}/commits\?sha=(\w+)(?:&since=([\d-]+)T00:00:00Z)?&per_page=(\d+)", path)
+        pulls = re.fullmatch(rf"repos/{REPO}/commits/(\w+)/pulls", path)
+        if not listing and not pulls and path != f"repos/{REPO}/branches/main":
+            return super().api(path, paginate)
+        self.calls.append(path)
+        if pulls:
+            return self.pulls[pulls[1]]
+        if not listing:
+            return {"commit": {"sha": self.head}}
+        def date(sha):
+            return self.history[sha]["commit"]["committer"]["date"]
+        found, todo, seen = [], [self.head if listing[1] == "main" else listing[1]], set()
+        while todo:
+            sha = max(todo, key=date)
+            todo.remove(sha)
+            if sha in seen or date(sha) < (listing[2] or ""):
+                continue
+            seen.add(sha)
+            found.append(self.history[sha])
+            todo += [p["sha"] for p in self.history[sha]["parents"]]
+        return found if paginate else found[:int(listing[3])]
+
+
+OLD_DAY = "2025-06-01"  # what a backdated push carries
+
+
+class PushedInThePeriodTest(unittest.TestCase):
+    def gather(self, gh, until=UNTIL, max_lookups=200):
+        return sx.gather_all(gh, REPO, SINCE, until, "none", set(), [], max_lookups, TODAY)
+
+    def result(self, pack):
+        """The commits flagged, and the gaps about commits."""
+        return ([e["item"].removeprefix("commit ") for e in pack.exceptions if e["item"].startswith("commit ")],
+                [g for g in pack.gaps if g.startswith("change/")])
+
+    def test_a_backdated_push_is_flagged_or_named_in_a_gap_wherever_it_lies(self):
+        # Every mix of pushes: before the period, in it and after it. The day each was really pushed is known.
+        def push(sha, really, how):
+            merged = [(7, really, "main")] if how == "pr" else []
+            return (sha, OLD_DAY if how == "backdated" else really, merged)
+        ways = ("pr", "direct", "backdated")
+        for until, after in ((TODAY.isoformat(), [()]), (UNTIL, [(), ("pr",), ("backdated",), ("pr", "backdated"),
+                                                                 ("backdated", "pr")])):
+            for later, now, before in itertools.product(after, itertools.product(ways, repeat=3),
+                                                        itertools.product(("pr", "direct"), repeat=2)):
+                pushes = ([push(f"later{i}", "2026-04-05", how) for i, how in enumerate(later)]
+                          + [push(f"now{i}", f"2026-02-{9 - i:02}", how) for i, how in enumerate(now)]
+                          + [push(f"before{i}", f"2025-12-{9 - i:02}", how) for i, how in enumerate(before)])
+                with self.subTest(until=until, later=later, now=now, before=before):
+                    flagged, gaps = self.result(self.gather(HistoryGh(pushes), until))
+                    order = [p[0] for p in pushes]
+                    stopped = [order.index(m[1]) for g in gaps if (m := re.search(r"stopped at (\w+), dated", g))]
+                    named = {m[1] for g in gaps if (m := re.search(r"commits: (\w+), dated", g))}
+                    for i, how in enumerate(now):
+                        if how == "pr":
+                            continue
+                        told = f"now{i}" in flagged or f"now{i}" in named or any(
+                            order.index(f"now{i}") >= at for at in stopped)
+                        self.assertTrue(told, f"now{i}: {flagged} {gaps}")
+                        if how == "direct" and not stopped:
+                            self.assertIn(f"now{i}", flagged)
+                    self.assertFalse([sha for sha in flagged if not sha.startswith("now")])
+                    if "backdated" not in now + later and before[0] == "pr":
+                        self.assertEqual(gaps, [])
+
+    def test_one_backdated_push_at_each_position(self):
+        today, pr1, pr2, old = TODAY.isoformat(), (1, "2026-02-09", "main"), (2, "2026-02-05", "main"), (3, "2025-12-01", "main")
+        n, p, o = ("n", "2026-02-09", [pr1]), ("p", "2026-02-05", [pr2]), ("o", "2025-12-01", [old])
+        x, y = ("x", OLD_DAY, []), ("y", OLD_DAY, [])
+        d = ("d", "2026-02-03", [])
+        self.assertEqual(self.result(self.gather(HistoryGh([x, n, p, o]), today)), (["x"], []))  # the tip
+        self.assertEqual(self.result(self.gather(HistoryGh([n, x, y, p, d, o]), today)), (["x", "y", "d"], []))
+        for pushes in ([n, p, x, o], [x, o], [x, y, o]):  # the bottom, or every push of the period
+            flagged, gaps = self.result(self.gather(HistoryGh(pushes), today))
+            self.assertEqual((flagged, len(gaps)), ([], 1))
+            self.assertIn(f"stopped at x, dated {OLD_DAY}, with no pull request merged into main", gaps[0])
+        # A period that has ended: what lies on top may have been pushed after it.
+        flagged, gaps = self.result(self.gather(HistoryGh([x, n, p, o])))
+        self.assertEqual((flagged, len(gaps)), ([], 1))
+        self.assertIn(f"x, dated {OLD_DAY}, has no pull request merged into main and was pushed in the period or after it", gaps[0])
+        later = ("z", "2026-04-05", [(9, "2026-04-05", "main")])
+        self.assertEqual(self.result(self.gather(HistoryGh([x, later, n, p, o]))), ([], []))
+
+    def test_the_first_day_of_the_period_is_in_it(self):
+        today = TODAY.isoformat()
+        # Merged on the first day, whatever date the commit carries: the walk goes on below it.
+        merged = HistoryGh([("a", OLD_DAY, [(1, SINCE, "main")]), ("x", OLD_DAY, [])])
+        flagged, gaps = self.result(self.gather(merged, today))
+        self.assertEqual((flagged, len(gaps)), ([], 1))
+        self.assertIn("stopped at x,", gaps[0])
+        # A commit below dated the first day places the older-dated push above it in the period.
+        dated = HistoryGh([("x", OLD_DAY, []), ("p", SINCE, [(2, "2025-12-01", "release")]),
+                           ("o", "2025-12-01", [(3, "2025-12-01", "main")])])
+        flagged, gaps = self.result(self.gather(dated, today))
+        self.assertIn("x", flagged)
+        self.assertEqual([g for g in gaps if "stopped at x," in g], [])
+
+    def test_an_old_date_with_a_pull_request(self):
+        today = TODAY.isoformat()
+        o = ("o", "2025-12-01", [(3, "2025-12-01", "main")])
+        d = ("d", OLD_DAY, [])
+        merged_now = ("m", OLD_DAY, [(4, "2026-02-01", "main")])  # goes on below it, to d
+        flagged, gaps = self.result(self.gather(HistoryGh([merged_now, d, o]), today))
+        self.assertEqual((flagged, len(gaps)), ([], 1))
+        self.assertIn("stopped at d,", gaps[0])
+        elsewhere = ("e", OLD_DAY, [(5, "2025-06-01", "develop")])  # says nothing about when main got it
+        self.assertIn("stopped at e,", self.result(self.gather(HistoryGh([elsewhere, o]), today))[1][0])
+        twice = ("t", OLD_DAY, [(6, "2026-02-01", "main"), (5, "2025-06-01", "main")])  # the first one brought it
+        self.assertEqual(self.result(self.gather(HistoryGh([twice, d]), today)), ([], []))
+        gh = HistoryGh([merged_now, o])
+        gh.cli_map = {**gh.cli_map, "pr": [pr(4, reviews=[review("rev")], merge="m")]}  # known from the PR list
+        self.assertEqual(self.result(self.gather(gh, today)), ([], []))
+        self.assertFalse([c for c in gh.calls if "commits/m/pulls" in c])
+
+    def test_evidence_of_commits_hidden_by_an_older_date(self):
+        pushes = [("n", "2026-02-09", []), ("x", OLD_DAY, []), ("d", "2026-02-03", []),
+                  ("o", "2025-12-01", [(3, "2025-12-01", "main")])]
+        pack = self.gather(HistoryGh([("late", "2026-04-05", [(9, "2026-04-05", "main")]), *pushes]))
+        change = pack.evidence["change"]
+        self.assertEqual([c["sha"] for c in change["default_branch_commits"]], ["n", "d"])
+        self.assertEqual([c["sha"] for c in change["commits_dated_outside_the_period"]], ["x"])
+        self.assertEqual(change["unsigned_commits"], 2)
+        self.assertNotIn("dev@example.com", json.dumps(pack.evidence))
+        self.assertNotIn("commits_dated_outside_the_period",
+                         self.gather(HistoryGh([pushes[0], pushes[3]])).evidence["change"])
+
+    def test_a_period_ending_between_a_branch_commit_and_its_merge(self):
+        # f is the newest commit dated in the period, and not on the mainline: the walk can't start there.
+        gh = HistoryGh([("m", "2026-04-02", [(1, "2026-04-02", "main")], "f"), ("d", "2026-02-03", []),
+                        ("o", "2025-12-01", [(3, "2025-12-01", "main")])], side=[("f", "2026-03-31", ["o"])])
+        self.assertEqual(self.result(self.gather(gh)), (["d"], []))
+
+    def test_what_cannot_be_followed_is_a_gap(self):
+        today = TODAY.isoformat()
+        pushes = [("n", "2026-02-09", []), ("x", OLD_DAY, []), ("d", "2026-02-03", []), ("o", "2025-12-01", [])]
+        for allowed in range(12):  # the cap covers every call, and never ends in silence
+            gh = HistoryGh(pushes)
+            flagged, gaps = self.result(self.gather(gh, today, allowed))
+            calls = [c for c in gh.calls if re.search(r"/pulls$|commits\?sha=(?!main)", str(c))]
+            self.assertLessEqual(len(calls), allowed)
+            if set(flagged) != {"n", "x", "d"}:
+                self.assertTrue(any("raise --max-lookups" in g for g in gaps), allowed)
+        self.assertEqual(flagged, ["n", "x", "d"])
+
+        class Broken(HistoryGh):
+            broken = "commits?sha=x"
+
+            def api(self, path, paginate=False):
+                if self.broken in path:
+                    raise sx.GhError("HTTP 500")
+                return super().api(path, paginate)
+
+        flagged, gaps = self.result(self.gather(Broken(pushes), today))
+        self.assertEqual(flagged, ["n"])
+        self.assertIn("change/commits: not followed past x, so no push from there down is checked (HTTP 500)", gaps)
+        for broken in ("/branches/main", f"commits?sha=main&since={SINCE}"):
+            gh = Broken(pushes)
+            gh.broken = broken
+            flagged, gaps = self.result(self.gather(gh, today))
+            self.assertEqual(flagged, ["n", "x", "d"], broken)  # the walk goes on without it
+            self.assertTrue(any("HTTP 500" in g for g in gaps), broken)
+        gh = HistoryGh(pushes)
+        gh.head = "gone"
+        gh.history["gone"] = commit("other")
+        self.assertIn("not followed past gone", self.result(self.gather(gh, today))[1][0])
+
+    def test_the_walk_costs_few_calls_and_ends_in_a_cycle(self):
+        many = [(f"c{i}", "2026-02-09", [(i, "2026-02-09", "main")]) for i in range(300)]
+        gh = HistoryGh([*many, ("o", "2025-12-01", [(3, "2025-12-01", "main")])])
+        self.gather(gh, max_lookups=1000)
+        self.assertLess(len(gh.calls), 330)  # one for each commit's PR, and few for the walk
+        gh = HistoryGh([("a", "2026-02-09", []), ("b", "2026-02-09", [])])
+        gh.history["b"]["parents"] = [{"sha": "a"}]
+        self.assertEqual(self.result(self.gather(gh))[0], ["a", "b"])
+
+
+def pull(number, base, at="2026-02-02", merge=None, stack=None):
+    """A merged pull request as the pulls endpoints return it."""
+    out = {"number": number, "merged_at": f"{at}T00:00:00Z", "base": {"ref": base}, "merge_commit_sha": merge or f"m{number}"}
+    return {**out, "stack": {"base": {"ref": stack}}} if stack else out
+
+
+class RoutesGh(HistoryGh):
+    """HistoryGh with one commit, c, pushed to main above PR 1's, and PRs merged into other branches.
+
+    pulls are c's PRs, heads the PRs from each branch, held the commits each PR lists, and branches what
+    GitHub answers for a branch name (another name once it was renamed)."""
+
+    def __init__(self, pulls, heads=None, held=None, branches=None, deployed=None, first="2026-02-01"):
+        super().__init__([("c", "2026-02-03", []), ("o", first, [(1, first, "main")])])
+        self.pulls["c"], self.heads, self.held = pulls, heads or {}, held or {}
+        if deployed:  # a commit that is on no push to main
+            self.pulls = {deployed: pulls, "c": [pull(2, "main")], "o": self.pulls["o"]}
+        self.branches, self.deployed = branches or {}, deployed
+
+    def api(self, path, paginate=False):
+        if path == f"repos/{REPO}/environments?per_page=100" and self.deployed:
+            return [{"name": "prod"}]
+        if "/deployments?" in path:
+            return [{"id": 1, "sha": self.deployed, "created_at": "2026-02-04T00:00:00Z"}] if self.deployed else []
+        for pattern, answers in ((r"pulls\?state=closed&head=[\w-]+:(\S+)&per_page=100", self.heads),
+                                 (r"pulls/(\d+)/commits\?per_page=100", self.held), (r"branches/(\S+)", self.branches)):
+            m = re.fullmatch(f"repos/{REPO}/{pattern}", path)
+            if m and m[1] != "main" and "/protection" not in path:
+                self.calls.append(path)
+                answer = answers.get(m[1], sx.GhError("HTTP 404: Branch not found") if answers is self.branches else [])
+                if isinstance(answer, Exception):
+                    raise answer
+                return {"name": answer} if answers is self.branches else answer
+        return super().api(path, paginate)
+
+
+def shas(*names):
+    return [{"sha": name} for name in names]
+
+
+class PullRequestIntoAnotherBranchTest(unittest.TestCase):
+    def told(self, max_lookups=200, **routes):
+        """(the exceptions' details, the gaps) about commits, PRs and deployments."""
+        pack = sx.gather_all(RoutesGh(**routes), REPO, SINCE, UNTIL, None, set(), [], max_lookups, TODAY)
+        return ([e["detail"] for e in pack.exceptions if e["item"].startswith(("commit ", "deployment "))],
+                [g for g in pack.gaps if g.startswith(("change/", "deploy/deployment"))])
+
+    def test_a_direct_push_of_commits_from_a_pr_into_another_branch(self):
+        why = "on main with no pull request merged into main (PR #5 was merged into sandbox)"
+        five = pull(5, "sandbox")
+        self.assertEqual(self.told(pulls=[five], branches={"sandbox": "sandbox"}), ([why], []))
+        # Deleting the branch afterwards hides nothing: main already had its name, as PR 1 shows.
+        self.assertEqual(self.told(pulls=[five]), ([why], []))
+        # A later PR from sandbox that does not list the commit did not bring it to main.
+        self.assertEqual(self.told(pulls=[five], heads={"sandbox": [pull(6, "main")]}, held={"6": shas("later")}),
+                         ([why], []))
+        # Nor did one that brought the same change as a squash commit.
+        self.assertEqual(self.told(pulls=[five], heads={"sandbox": [pull(6, "main")]}, held={"6": shas("m5")}),
+                         ([why], []))
+        self.assertEqual(self.told(pulls=[five, pull(7, "main")]), ([], []))  # its other PR did
+
+    def test_a_deployed_commit_of_a_pr_into_another_branch(self):
+        why = "deployed commit x has no pull request merged into main (PR #5 was merged into release/1)"
+        self.assertEqual(self.told(pulls=[pull(5, "release/1")], branches={"release%2F1": "release/1"}, deployed="x"),
+                         ([why], []))
+        self.assertEqual(self.told(pulls=[], deployed="x"), (["deployed commit x has no pull request merged into main"], []))
+        self.assertEqual(self.told(pulls=[pull(7, "main")], deployed="x"), ([], []))
+
+    def test_a_base_branch_that_reached_main_through_its_own_pr(self):
+        # 5 went into "a", which went into "b" by PR 6, which went into main by PR 7: squash or merge commits.
+        chain = {"heads": {"a": [pull(6, "b")], "b": [pull(7, "main")]}, "held": {"6": shas("m5"), "7": shas("m6")}}
+        self.assertEqual(self.told(pulls=[pull(5, "a")], deployed="x", **chain), ([], []))
+        one = {"heads": {"a": [pull(6, "main")]}, "held": {"6": shas("c")}}
+        self.assertEqual(self.told(pulls=[pull(5, "a")], **one), ([], []))
+        # Rebased or squashed onto other shas: can't tell for a deployment.
+        flagged, gaps = self.told(pulls=[pull(5, "a")], deployed="x", heads=one["heads"], held={"6": shas("other")})
+        self.assertEqual((flagged, len(gaps)), ([], 1))
+        self.assertIn("deployed commit x: PR #5 was merged into a; can't tell whether that change was merged into main",
+                      gaps[0])
+        # The whole way counts: "b" never reached main.
+        flagged, _ = self.told(pulls=[pull(5, "a")], deployed="x", heads={"a": [pull(6, "b")], "b": [pull(5, "a")]},
+                               held={"6": shas("m5"), "5": shas("m6")})
+        self.assertEqual(len(flagged), 1)
+
+    def test_a_list_that_is_cut_off_is_a_gap(self):
+        for heads, held in (({"a": [pull(6, "main")]}, {"6": shas(*map(str, range(sx.PR_COMMITS_CAP)))}),
+                            ({"a": [{"number": n, "merged_at": None} for n in range(sx.PAGE)]}, {})):
+            flagged, gaps = self.told(pulls=[pull(5, "a")], heads=heads, held=held)
+            self.assertEqual((flagged, len(gaps)), ([], 1))
+            self.assertIn("change/commit c: PR #5 was merged into a; can't tell how it reached main", gaps[0])
+
+    def test_a_former_name_of_the_default_branch_is_a_gap(self):
+        five = pull(5, "master")
+        for deployed in (None, "x"):
+            flagged, gaps = self.told(pulls=[five], branches={"master": "main"}, deployed=deployed)
+            self.assertEqual(flagged, [])
+            self.assertEqual(gaps, ["change/merged_prs: #5 merged into master, a former name of main, so not in the "
+                                    "list of merged PRs; check their approvals by hand"])
+        # GitHub no longer knows the name, and no PR into main is older: it may have been the default branch.
+        flagged, gaps = self.told(pulls=[five], first="2026-02-03")
+        self.assertEqual((flagged, len(gaps)), ([], 1))
+        self.assertIn("PR #5 was merged into master; can't tell", gaps[0])
+        for broken in (sx.GhError("HTTP 500"), sx.GhError("timed out after 60s")):
+            flagged, gaps = self.told(pulls=[five], branches={"master": broken})
+            self.assertEqual((flagged, len(gaps)), ([], 1), broken)
+        # A branch renamed on the way: "a" went into main under its former name.
+        flagged, gaps = self.told(pulls=[pull(5, "a")], heads={"a": [pull(6, "master")]}, held={"6": shas("c")},
+                                  branches={"master": "main"})
+        self.assertEqual(flagged, [])
+        self.assertIn("#6 merged into master, a former name of main", gaps[0])
+
+    def test_the_period_starts_at_a_pr_into_a_former_name(self):
+        gh = RoutesGh([], branches={"master": "main"}, first="2025-12-01")
+        gh.pulls = {"c": [pull(2, "main")], "o": [pull(1, "master", "2025-12-01")]}
+        pack = sx.gather_all(gh, REPO, SINCE, UNTIL, "none", set(), [], 200, TODAY)
+        self.assertFalse([g for g in pack.gaps if g.startswith("change/")])
+
+    def test_a_pr_merged_as_part_of_a_stack_is_a_gap(self):
+        # GitHub merges a stack onto main at once, and each PR keeps the PR below it as its base.
+        flagged, gaps = self.told(pulls=[pull(5, "a", merge="c", stack="main")])
+        self.assertEqual(flagged, [])
+        self.assertIn("#5 merged as part of a stack on main, so not in the list", gaps[0])
+        self.assertEqual(len(self.told(pulls=[pull(5, "a", stack="develop")])[0]), 1)
+
+    def test_running_out_of_lookups_is_never_silent(self):
+        chain = {"heads": {"a": [pull(6, "main")]}, "held": {"6": shas("other")}}
+        for deployed in (None, "x"):
+            for allowed in range(12):
+                flagged, gaps = self.told(allowed, pulls=[pull(5, "a")], deployed=deployed, **chain)
+                self.assertTrue(flagged or gaps, (deployed, allowed))
 
 
 class OutputAndMainTest(unittest.TestCase):
@@ -418,6 +787,12 @@ class OutputAndMainTest(unittest.TestCase):
                 sx.write_pack(pack, out, text)
                 for name in ("access.json", "exceptions.json", "summary.md", "MANIFEST.sha256"):
                     self.assertEqual((out / name).stat().st_mode & 0o777, 0o600, name)
+
+    def test_a_title_cannot_break_a_summary_row(self):
+        pack = sx.Pack()
+        pack.flag("SOX-AC7", "Medium", "deploy key a|b\r\n# c", "x")
+        text = sx.render_summary(pack, REPO, SINCE, UNTIL, "now")
+        self.assertIn("| Medium | SOX-AC7 | deploy key a\\|b # c | x |\n", text)
 
     def test_main_writes_pack(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:

@@ -15,8 +15,9 @@ For each top-level directory that holds a SKILL.md:
     exists (and, `..` resolved, stays there), in the skill itself or, for a pointer to a sibling's file,
     in another skill; a SKILL.md never names ~/.claude/skills/... (that is only where a clone lives: a
     plugin install puts the skills elsewhere, so commands use ${CLAUDE_SKILL_DIR});
-  - no private project name (PRIVATE_NAMES) appears in a tracked text file (git ls-files; outside git,
-    every file but hidden folders and __pycache__); the repository is public.
+  - no private project name (PRIVATE_NAMES) appears in a tracked file's path, or in its text when it has
+    no NUL byte in its first 8 KB (git ls-files; outside git, every file but hidden folders and
+    __pycache__); the repository is public.
 And for the README: every skill has a row linking to its SKILL.md and a change-log row naming it, and
 every skill link resolves. And for the plugin: when .claude-plugin/plugin.json exists, it is valid JSON
 with a MAJOR.MINOR.PATCH `version`, and its `skills` list names every skill directory exactly once, as
@@ -64,7 +65,7 @@ PRIVATE_NAMES = {
 # A word, with -, _ and . joining its parts: "my-project" is matched as "myproject".
 WORD = re.compile(r"[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*")
 SEPARATORS = re.compile(r"[-_.]")
-TEXT_SUFFIXES = {".md", ".py", ".sh", ".yml", ".yaml", ".json", ".toml", ".txt"}
+TEXT_PROBE = 8192  # a file with a NUL byte this near its start is binary, as git decides it
 # `references/x.md` or `scripts/x.py` quoted in a SKILL.md; ~/.claude/skills/<path> and
 # ${CLAUDE_SKILL_DIR}/<path> anywhere in it.
 QUOTED_PATH = re.compile(r"`((?:references|scripts)/[A-Za-z0-9_./-]+)`")
@@ -181,7 +182,7 @@ def private_names(text: str) -> list[str]:
 
 
 def scanned_files(root: Path) -> list[Path]:
-    """The repository's own text files: tracked ones (so a local venv or synced/ folder is skipped);
+    """The repository's own files: tracked ones (so a local venv or synced/ folder is skipped);
     outside a git checkout, every file except hidden folders (.github kept) and __pycache__."""
     try:
         listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True,
@@ -191,14 +192,16 @@ def scanned_files(root: Path) -> list[Path]:
         files = [p for p in root.rglob("*")
                  if not any(part.startswith(".") and part != ".github" or part == "__pycache__"
                             for part in p.relative_to(root).parts[:-1])]
-    return sorted(p for p in files if p.suffix in TEXT_SUFFIXES and p.is_file())
+    return sorted(p for p in files if p.is_file())
 
 
 def check_private(root: Path) -> list[str]:
-    """Files that name a private project, one problem per file with the words found."""
+    """Files that name a private project, in their path or text: one problem per file with the words found."""
     problems = []
     for path in scanned_files(root):
-        words = private_names(path.read_text(encoding="utf-8", errors="replace"))
+        data = path.read_bytes()
+        text = "" if b"\0" in data[:TEXT_PROBE] else data.decode("utf-8", errors="replace")
+        words = private_names(f"{path.relative_to(root)}\n{text}")
         if words:
             problems.append(f"{path.relative_to(root)}: private project name in {', '.join(words)} "
                             "(this repo is public: use a generic example)")

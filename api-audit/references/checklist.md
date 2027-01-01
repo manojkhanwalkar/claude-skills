@@ -53,7 +53,7 @@ Smells: `ResponseEntity.ok(errorBody)`, `return 200` with `{"success": false}`, 
 
 - One error format for the whole API. Default: RFC 9457 problem details, `Content-Type: application/problem+json`, members `type` (an absolute URI identifying the problem type, documented), `title`, `status`, `detail`, `instance`, plus extension members (`errors` with a JSON pointer or field path per validation problem, an `errorCode` clients can branch on).
 - RFC 9457 obsoletes RFC 7807; when several problems occur, return the most relevant, or one problem type that lists them.
-- No stack traces, exception class names, SQL, internal hostnames or file paths in bodies (Spring: `server.error.include-stacktrace=never`, `include-message` off, a `@ControllerAdvice` that maps known exceptions and logs the rest with a correlation id).
+- No stack traces, exception class names, SQL, internal hostnames or file paths in bodies (Spring: `spring.web.error.include-stacktrace=never` on Boot 4, `server.error.include-stacktrace=never` on Boot 3, `include-message` off under the same prefix, a `@ControllerAdvice` that maps known exceptions and logs the rest with a correlation id).
 - Errors from filters, security and the framework itself (404 for unknown routes, 405, 415, JSON parse errors) use the same format; check them, they bypass most controller advice.
 - A correlation or trace id returned in a header and logged.
 

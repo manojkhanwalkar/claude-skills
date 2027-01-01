@@ -6,8 +6,8 @@ Use when the server must run as a long-lived service, be shared by several clien
 
 - Dependency: `spring-ai-starter-mcp-server-webmvc` (or `-webflux`) instead of `spring-ai-starter-mcp-server`.
 - Config: remove `stdio: true` and `web-application-type: none`; set
-  `spring.ai.mcp.server.protocol: streamable` (default in 2.x; `MODERN` for the stateless 2026-07-28
-  revision, Spring AI 2.1+; never the deprecated `SSE`), `server.port` and
+  `spring.ai.mcp.server.protocol: streamable` explicitly (without it the server uses the deprecated
+  `SSE`; `MODERN` selects the stateless 2026-07-28 revision, Spring AI 2.1+), `server.port` and
   `server.address: 127.0.0.1` (Spring Boot otherwise listens on all interfaces).
   The endpoint is `spring.ai.mcp.server.streamable-http.mcp-endpoint` (default `/mcp`).
 

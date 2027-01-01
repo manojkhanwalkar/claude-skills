@@ -25,6 +25,8 @@ Sources (read 2026-11-26):
 
 ## Validation
 
+This section records the run made on 2026-11-26 for the first submission PR, when the plugin held 27 skills. Run it again before submitting.
+
 `claude plugin validate --strict .` (Claude Code 2.1.332 locally, and 2.1.319 as pinned in CI) on the PR branch:
 
 ```text
@@ -54,14 +56,14 @@ Every row of [checklist] with its result for this repository. The plugin folder 
 | Check | Result | Evidence |
 |---|---|---|
 | A folder with `.claude-plugin/plugin.json` | Pass | Added at the repository root. |
-| One plugin per submission | Pass | `marketplace.json` lists one plugin, `source: "./"`; submit the root once. |
+| One plugin per submission | Pass | `marketplace.json` lists seven plugins: `manoj-skills` (`source: "./"`) and six category plugins served from `plugin/<category>` branches. Submit the root once. |
 | Every file a hook, MCP server or script uses is inside the plugin; no `..` in `plugin.json` paths | Pass | All `skills` paths are `./<dir>`; scripts are called through `${CLAUDE_SKILL_DIR}` and shared files through `${CLAUDE_SKILL_DIR}/../CONVENTIONS.md`, inside the root. |
 | No symbolic links, submodules or Git LFS pointers | Pass | `git ls-files` has no links; no `.gitmodules`; no `.gitattributes`. |
 | No `.DS_Store`, `Thumbs.db`, `desktop.ini`, `__MACOSX` | Pass | None tracked. |
 | File names valid on Windows and macOS, no case-only clashes | Pass | No colons, trailing dots or spaces, device names, or case-folded duplicates. |
 | Folder names on the path to the plugin | N/A | The plugin is the repository root. |
 | No `export-ignore`, `export-subst` or content filters in `.gitattributes` | Pass | No `.gitattributes`. |
-| Repository under 50 MiB archived and 256 MiB unpacked, under 10,000 files, each file under 5 MiB | Pass | About 105 files; the largest is `README.md` at about 60 KB. |
+| Repository under 50 MiB archived and 256 MiB unpacked, under 10,000 files, each file under 5 MiB | Pass | About 195 files; the largest is `README.md` at about 116 KB. |
 
 ### Manifest and plugin name
 
@@ -74,7 +76,7 @@ Every row of [checklist] with its result for this repository. The plugin folder 
 | A fork has its own name | N/A | Not a fork. |
 | `displayName` and `author.name` in one writing system | Pass | Plain ASCII. |
 | Component keys spelled as in the reference | Pass | Only `skills` and `icon`; `validate --strict` passes. |
-| `description`, `author` and `version` set | Pass | 208-character description, author name and GitHub URL (no email), `1.0.0`. |
+| `description`, `author` and `version` set | Pass | 208-character description, author name and GitHub URL (no email), `version` set (`1.0.0` at first submission). |
 
 ### README and license
 
@@ -87,8 +89,8 @@ Every row of [checklist] with its result for this repository. The plugin folder 
 
 | Check | Result | Evidence |
 |---|---|---|
-| Non-image files under 256 KiB | Pass | Largest about 60 KB. |
-| 512 files or fewer | Pass | About 105. |
+| Non-image files under 256 KiB | Pass | Largest about 116 KB (`README.md`). |
+| 512 files or fewer | Pass | About 195. |
 | Only text, complete PNG/JPEG/GIF/WebP images and fonts | Pass | All text, plus `.claude-plugin/icon.png`. |
 | Bundled images shown only through Markdown, never from commands, hooks or scripts | Pass | The icon is referenced only by `plugin.json`'s `icon`. |
 | MCP servers declared with `command`/`args` or `url`, not bundles | N/A | No MCP servers. |
@@ -97,7 +99,7 @@ Every row of [checklist] with its result for this repository. The plugin folder 
 
 | Check | Result | Evidence |
 |---|---|---|
-| Launchers pinned to exact versions | N/A | No hooks or MCP servers run a launcher. The one `npx` a skill suggests (`ada-compatibility`, axe or pa11y, only if the user agrees) now says to pin an exact version published at least two weeks earlier. |
+| Launchers pinned to exact versions | N/A | No hooks or MCP servers run a launcher. Skills suggest these `npx` tools, only if the user agrees or the project already uses them: axe and pa11y in `ada-compatibility`, pinned to an exact version published at least two weeks earlier; `lighthouse@13` (major version only) and `@lhci/cli@<version>` in `ui-optimizer`; `@stoplight/spectral-cli` in `api-audit` and `depcheck` in `owasp-top10`, both unpinned. |
 | No package-manager config that sets a registry | N/A | No `.npmrc`, `bunfig.toml` or `uv.toml`. |
 | No real credentials in any file | Pass | Gitleaks runs on every PR and push and weekly over the whole history. The two scanners' tests hold fake keys built by concatenation (`"AKIA" + "..."`), allowlisted by path in `.gitleaks.toml`. |
 | No credential from the user's environment sent to a server | Pass | No hook or server reads one. `emulator-fidelity` exports the emulator's own per-run throwaway keys and sends them only to `127.0.0.1`. `javatopython-converter`'s workflow template uses `${{ secrets.GITHUB_TOKEN }}` inside the generated project's GitHub Actions, not on the user's machine. A reviewer may still read these. |

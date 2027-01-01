@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import scan_history  # noqa: E402
@@ -207,6 +208,245 @@ class ScanHistoryTest(unittest.TestCase):
         self.commit("a.txt", f"{FAKE_AWS}\n{FAKE_AWS_2}", "still no newline")
         self.assertEqual(self.rules(), ["aws-access-token", "aws-access-token"])
 
+    # --- how git's output is read --------------------------------------------------------
+
+    def commit_bytes(self, path, data, message="bytes"):
+        (self.repo / path).write_bytes(data)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", message)
+
+    def test_a_secret_after_a_carriage_return_is_found(self):
+        self.commit_bytes("log.txt", b"start\nprogress 10%\rkey=" + FAKE_AWS.encode() + b"\n")
+        (finding,) = self.scan()
+        self.assertEqual((finding["rule"], finding["line"], finding["in_head"]), ("aws-access-token", 2, True))
+        _, out, _ = self.run_main(str(self.repo), "--context", f"{finding['first_commit']}:log.txt:2", "--radius", "0")
+        self.assertIn("2 | progress 10%␍key=AKIA…(20 chars)", out)
+
+    def test_a_sign_after_a_carriage_return_does_not_upset_the_hunk(self):
+        self.commit_bytes("log.txt", b"x\r+y\nkey=" + FAKE_AWS.encode() + b"\n")
+        self.assertEqual([(f["rule"], f["line"]) for f in self.scan()], [("aws-access-token", 2)])
+
+    def test_a_carriage_return_does_not_move_later_secrets_to_another_commit(self):
+        self.commit_bytes("log.txt", b"x\r-----\nz\n")
+        second = self.commit("cfg.env", f"key={FAKE_AWS}\n", "second")
+        (finding,) = self.scan()
+        self.assertEqual((finding["first_commit"], finding["paths"], finding["line"], finding["in_head"]),
+                         (second, ["cfg.env"], 1, True))
+
+    def test_a_private_key_with_crlf_line_endings_is_found_in_head(self):
+        self.commit_bytes("k.pem", key_file("Ab").replace("\n", "\r\n").encode())
+        self.assertEqual([(f["rule"], f["in_head"]) for f in self.scan()], [("private-key", True)])
+
+    def test_the_users_git_config_does_not_change_the_result(self):
+        ran = Path(self.tmp.name) / "textconv-ran"
+        converter = Path(self.tmp.name) / "convert.sh"
+        converter.write_text(f'#!/bin/sh\ntouch "{ran}"\necho nothing\n')
+        converter.chmod(0o700)
+        self.commit(".gitattributes", "*.conv diff=conv\n", "attributes")
+        self.commit("b/a.conv", f"one\n{FAKE_AWS}\ntwo\nthree\n{FAKE_GH}\n", "secrets")
+        expected = self.scan()
+        self.assertEqual([(f["paths"], f["in_head"]) for f in expected], [(["b/a.conv"], True)] * 2)
+        for name, value in [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("diff.dstPrefix", "zz/"),
+                            ("diff.interHunkContext", "9"), ("diff.conv.textconv", str(converter)),
+                            ("diff.external", "/bin/true"), ("diff.relative", "true"), ("color.ui", "always"),
+                            ("color.diff", "always")]:
+            with self.subTest(config=name):
+                git(self.repo, "config", name, value)
+                self.assertEqual(self.scan(), expected)
+                self.run_main(str(self.repo), "--context", "HEAD:b/a.conv:1")
+                git(self.repo, "config", "--unset", name)
+        self.assertFalse(ran.exists())
+
+    def test_a_scan_started_in_a_subfolder_reads_the_whole_history(self):
+        self.commit("root.env", f"key={FAKE_AWS}\n", "root")
+        self.commit("sub/a.txt", "x\n", "sub")
+        git(self.repo, "config", "diff.relative", "true")
+        code, out, _ = self.run_main(str(self.repo / "sub"))
+        self.assertEqual((code, [f["paths"] for f in json.loads(out)]), (1, [["root.env"]]))
+
+    def test_no_text_conversion_can_run_on_a_shown_file(self):
+        # `git show` converts a blob only on request today, so the flag itself is checked.
+        done = subprocess.CompletedProcess([], 0, "x\n", "")
+        with mock.patch.object(scan_history, "git", return_value=done) as called:
+            scan_history.in_head(self.repo, "a.txt", "x")
+            scan_history.context(self.repo, "HEAD:a.txt:1", 0)
+        self.assertEqual([c.args[1:3] for c in called.call_args_list], [("show", "--no-textconv")] * 2)
+
+    def test_hunks_stay_apart_whatever_the_config(self):
+        self.commit("a.txt", "1\n2\n3\n4\n5\n", "base")
+        git(self.repo, "config", "diff.interHunkContext", "9")
+        self.commit("a.txt", f"1\n{FAKE_AWS}\n3\n{FAKE_GH}\n5\n", "two hunks")
+        self.assertEqual(sorted(f["line"] for f in self.scan()), [2, 4])
+
+    def test_the_first_commit_is_read_whatever_the_config(self):
+        self.commit("a.txt", f"{FAKE_AWS}\n", "root")
+        git(self.repo, "config", "log.showRoot", "false")
+        self.assertEqual(self.rules(), ["aws-access-token"])
+
+    def test_no_external_diff_command_can_run(self):
+        # `git log` runs one only on request today, so the flag itself is checked.
+        done = subprocess.CompletedProcess([], 0, "tree\n", "")
+        with mock.patch.object(scan_history, "git", return_value=done), \
+                mock.patch.object(scan_history.subprocess, "Popen", side_effect=OSError("stop")) as popen:
+            with self.assertRaises(scan_history.ScanError):
+                list(scan_history.added_lines(self.repo, reflog=False))
+        self.assertIn("--no-ext-diff", popen.call_args.args[0])
+
+    # --- history that isn't read ----------------------------------------------------------
+
+    def test_a_shallow_clone_is_an_error(self):
+        self.commit("a.env", f"key={FAKE_AWS}\n", "leak")
+        self.commit("a.env", "key=\n", "remove")
+        shallow = Path(self.tmp.name) / "shallow"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", self.repo.as_uri(), str(shallow)],
+                       check=True, capture_output=True)
+        code, out, err = self.run_main(str(shallow))
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("shallow clone", err)
+        self.assertEqual(self.run_main(str(self.repo))[0], 1)
+
+    def test_files_git_treats_as_binary_are_named(self):
+        (self.repo / ".git" / "info").mkdir(exist_ok=True)
+        (self.repo / ".git" / "info" / "attributes").write_text("*.env -diff\n")
+        self.commit("a.env", f"key={FAKE_AWS}\n", "marked")
+        self.commit_bytes("wide.txt", f"key={FAKE_AWS}\n".encode("utf-16"))
+        self.commit_bytes(f"{FAKE_GH}.bin", b"\0")  # a file name can hold a secret too
+        git(self.repo, "rm", "-q", "wide.txt")
+        git(self.repo, "commit", "-q", "-m", "a deletion adds nothing")
+        code, out, err = self.run_main(str(self.repo))
+        self.assertEqual((code, out.strip()), (0, "[]"))
+        self.assertIn("note: 3 file(s) not scanned", err)
+        self.assertIn("a.env, ghp_…(40 chars).bin, wide.txt", err)
+        self.assertNotIn(FAKE_GH, err)
+
+    def test_attributes_of_the_repository_or_the_user_hide_no_file(self):
+        user = Path(self.tmp.name) / "attributes"
+        user.write_text("*.py -diff\n")
+        git(self.repo, "config", "core.attributesFile", str(user))
+        git(self.repo, "config", "core.bigFileThreshold", "10")
+        self.commit(".gitattributes", "*.env -diff\n*.txt binary\n*.cfg diff=x\n", "attributes")
+        git(self.repo, "config", "diff.x.binary", "true")
+        for name, value in (("a.env", FAKE_AWS), ("b.txt", FAKE_GH), ("c.cfg", FAKE_GENERIC), ("d.py", FAKE_AWS + "A")):
+            self.commit(name, f'password = "{value}"\n', name)
+        code, out, err = self.run_main(str(self.repo))
+        self.assertEqual(sorted(path for f in json.loads(out) for path in f["paths"]),
+                         ["a.env", "b.txt", "c.cfg", "d.py"])
+        self.assertNotIn("not scanned", err)
+
+    def test_a_long_list_of_binary_files_is_cut_but_counted(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            scan_history.report_binary([f"{n:03}.png" for n in range(60)] * 2)
+            scan_history.report_binary([])
+        self.assertIn("60 file(s)", err.getvalue())
+        self.assertIn("049.png and 10 more", err.getvalue())
+        self.assertNotIn("050.png", err.getvalue())
+
+    def test_a_key_block_ends_at_the_line_limit(self):
+        body = ["Ab3x" * 16] * (scan_history.KEY_MAX_LINES + 50)
+        self.commit("k.txt", "\n".join([BEGIN, *body]) + "\n", "no end line")
+        (finding,) = self.scan()
+        kept = len("\n".join([BEGIN, *body[:scan_history.KEY_MAX_LINES - 1]]))
+        self.assertEqual(finding["masked"], f"[RSA PRIVATE KEY block, {kept} chars]")
+
+    # --- assignment forms -------------------------------------------------------------------
+
+    TYPED = ["const apiKey: string = {}", "apiKey?: string | undefined = {}", "password: str = {}",
+             "password: Optional[str] = {}", "val secret: String = {}", "let password: String? = {}",
+             "const API_KEY: &'static str = {}"]
+    ARROWS = ["password := {}", "'password' => {}", ":password => {}"]
+    COMPOUND = ["password += {}", "password ||= {}", "password ??= {}", "password &&= {}", "$password .= {}", "password ?= {}"]
+    DECLARED = ["var password string = {}", "const password string = {}", "password varchar(20) := {}",
+                "char password[] = {}", "char password[MAX_LEN] = {}", 'config["password"] = {}',
+                "$config['db']['password'] = {}"]
+    COMPARED = ["if password == {}:", "if (password === {}) {{", "password != {}"]
+
+    def test_assignment_forms_of_other_languages(self):
+        for form in self.TYPED + self.ARROWS + self.COMPARED + self.COMPOUND + self.DECLARED:
+            for quote in "\"'":
+                line = form.format(quote + FAKE_GENERIC + quote)
+                with self.subTest(line=form, quote=quote):
+                    self.assertEqual(list(scan_history.find_in_line(line)),
+                                     [("generic-secret-assignment", FAKE_GENERIC)])
+        for line in (f"PASSWORD := {FAKE_GENERIC}", f"var password string = `{FAKE_GENERIC}`"):
+            self.assertEqual(len(list(scan_history.find_in_line(line))), 1)
+
+    def test_string_forms_of_other_languages(self):
+        for form in ['password = """{}"""', "password = \'\'\'{}\'\'\'", 'password = b"{}"', 'password = @"{}"',
+                     'var password string = """{}"""', 'password: str = """{}"""']:
+            with self.subTest(form=form):
+                self.assertEqual(list(scan_history.find_in_line(form.format(FAKE_GENERIC))),
+                                 [("generic-secret-assignment", FAKE_GENERIC)])
+
+    def test_a_yaml_value_is_not_taken_for_a_type(self):
+        value = "Zt9qL2vXw8rP4kM7QbTn5s"
+        for line in [f"secret: {value}=", f"secret: {value}==", f'secret: {value} # was = "x"']:
+            with self.subTest(line=line):
+                (found,) = scan_history.find_in_line(line)
+                self.assertTrue(found[1].startswith(value))
+
+    def test_variables_and_words_after_the_new_operators_are_not_secrets(self):
+        for line in ["if token == expected_token_value:", "token => setAccessTokenValue", "secret := loadSecretFromVault",
+                     'if (token.kind === "JSXOpeningElement") {', "cancellationToken?: CancellationToken): void",
+                     "'password' => 'required|string|min:8',", "'token' => 'services.mail-gun.token'",
+                     'data["token"] = generateBackupKeyFromVault', "token[i] = generateBackupKeyFromVault", 'token += "&redirect_uri=/home"',
+                     '<input password class="btn-primary-xl_quick wide">', "var tokenizer string = " + f'"{FAKE_GENERIC}"']:
+            with self.subTest(line=line):
+                self.assertEqual(list(scan_history.find_in_line(line)), [])
+
+    def test_mask_line_hides_a_weak_password_in_every_form(self):
+        for form in self.TYPED + self.ARROWS + self.COMPARED + self.COMPOUND + self.DECLARED:
+            for finding_line in (False, True):
+                with self.subTest(form=form, finding_line=finding_line):
+                    masked = scan_history.mask_line(form.format('"letmein"'), finding_line)
+                    self.assertNotIn("letmein", masked)
+        for line in ['password = os.environ.get("DB_PASSWORD", "letmein")', 'const password = process.env.PW || "letmein";',
+                     "const password = process.env.PW || `letmein`;", 'password = """letmein"""', 'password = b"letmein"',
+                     'connect("", "letmein", password)', "it's the password \"letmein\"", 'f(password, "let\\"letmein")',
+                     "password: open letmein", "PASSWORD=ab,letmein", "<password>letmein</password>",
+                     "// don't use 'letmein', it's the password", "path('\\', 'letmein', password)",
+                     'x = {"a": "letmein", "password": "b"}', "<password>letmein", "<password><![CDATA[letmein]]></password>", "<b>pw</b> letmein<br>",
+                     'password = "letmein', 'password, x = "a", "letmein"',
+                     'db_pw = "letmein"', 'getenv("SECRET") ?: "letmein"']:
+            for finding_line in (False, True):
+                with self.subTest(line=line, finding_line=finding_line):
+                    self.assertNotIn("letmein", scan_history.mask_line(line, finding_line))
+        self.assertNotIn("abc", scan_history.mask_line('login("", "abc")', True))  # any length on the finding's line
+        self.assertEqual(scan_history.mask_line('label = "" + "service"'), 'label = "" + "service"')
+        for line in ['connect("db", "Letmein")', "connect(`letmein1`)", 'x = f("db", "Letmein', 'it\'s "Letmein"']:
+            with self.subTest(line=line):
+                self.assertNotIn("etmein", scan_history.mask_line(line))
+        self.assertEqual(scan_history.mask_line('  "password": "letmein",'), '  "password": …(9 chars),')
+        self.assertIn("password: str = …(9 chars)", scan_history.mask_line('password: str = "letmein"'))
+
+    def test_mask_line_hides_url_passwords(self):
+        for url, password in [("redis://:hunter2@cache:6379", "hunter2"), ("postgres://app:s3cr/et@db/main", "s3cr/et"),
+                              ("https://x:" + "aB3" * 200 + "@host/", "aB3aB3")]:
+            for finding_line in (False, True):
+                with self.subTest(url=url[:30], finding_line=finding_line):
+                    masked = scan_history.mask_line(f"url {url}", finding_line)
+                    self.assertNotIn(password, masked)
+                    self.assertNotIn("/et@", masked)
+
+    def test_the_new_patterns_are_linear(self):
+        # Growth in CPU time (a busy machine changes wall-clock time): four times the input is about 4x the
+        # time when linear, 16x when quadratic.
+        import time
+
+        def cost(unit, n):
+            best = float("inf")
+            for _ in range(3):
+                start = time.process_time()
+                scan_history.mask_line(unit * n, True)
+                scan_history.mask_line(unit * n)
+                best = min(best, time.process_time() - start)
+            return best
+
+        for unit in ["token: a", "token: a<", "token:a|", "://a:", "://:", "token=", "token?", "token :=", "=", "?:",
+                     "token a ", "token[", "token[a", "token['", "\"\\", "`a", "<a>b", "pw '", "token||"]:
+            with self.subTest(unit=unit):
+                self.assertLess(cost(unit, 16_000), 8 * cost(unit, 4_000) + 0.05)
+
     def test_unterminated_key_blocks_are_still_reported(self):
         (self.repo / "half.pem").write_text(f"{BEGIN}\nMIIEowAbAbAb\n")
         (self.repo / "z.txt").write_text(f"{FAKE_AWS}\n")
@@ -385,7 +625,7 @@ class ScanHistoryTest(unittest.TestCase):
             list(scan_history.added_lines(self.repo / "missing-subdir", reflog=False))
         real = scan_history.added_lines
 
-        def failing(repo, reflog):
+        def failing(repo, reflog, binary):
             raise scan_history.ScanError("git log failed")
             yield  # pragma: no cover
 

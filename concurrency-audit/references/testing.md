@@ -9,7 +9,8 @@ A race test reports how many of its runs failed; one passing run proves nothing.
 void concurrentDebitsNeverOverdraw() throws Exception {
     int threads = 16;
     var start = new CountDownLatch(1);
-    try (var pool = Executors.newFixedThreadPool(threads)) {
+    var pool = Executors.newFixedThreadPool(threads);
+    try {
         List<Future<Boolean>> results = new ArrayList<>();
         for (int i = 0; i < threads; i++) {
             results.add(pool.submit(() -> { start.await(); return wallet.debit(80); }));
@@ -19,6 +20,8 @@ void concurrentDebitsNeverOverdraw() throws Exception {
         for (var r : results) if (r.get(5, TimeUnit.SECONDS)) succeeded++;
         assertThat(succeeded).isEqualTo(1);      // the invariant, not a timing
         assertThat(wallet.balance()).isEqualTo(20);
+    } finally {
+        pool.shutdownNow();                      // not try-with-resources: close() would wait forever on a deadlock
     }
 }
 ```

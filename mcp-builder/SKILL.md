@@ -201,10 +201,11 @@ Raw protocol smoke test for any stdio server that speaks the 2025-11-25 handshak
 ```
 
 A 2026-07-28 server has no handshake: every request carries its version in `_meta`. Send
-`server/discover` instead of the first two lines:
+these two lines instead of the three above:
 
 ```bash
-'{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
+'{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}' \
+'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
 Every stdout line must be JSON-RPC. Any log line or banner there means a stdout leak — fix it.
