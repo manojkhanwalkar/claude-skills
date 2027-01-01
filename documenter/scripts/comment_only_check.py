@@ -10,8 +10,8 @@ with its START version:
     between two tokens aside). A comment counts as the space it is to the compiler.
   * Python: the syntax trees must match once module, class and function docstrings are removed.
   * Every language: tool directives written as comments (//go:build, @ts-ignore, eslint-disable,
-    # noqa, # type: ignore, /// <reference>, ...) must not change or move to other code, since they
-    are code to a tool.
+    # noqa, # type: ignore, /// <reference>, //DEPS, a "# /// script" block, ...) must not change or move
+    to other code, since they are code to a tool.
   * A file's mode must not change, and where the lexer can't tell a string from a comment, or what a
     comment's removal leaves is not certain, the file fails with "check it by eye". That covers every
     character that ends a line, and so a comment, in some languages only.
@@ -90,8 +90,12 @@ MAX_NESTING = 40  # strings inside interpolations inside strings
 NEXT_LINE = re.compile(r"next-?line|disable[-:]next|ignore next|nosemgrep|codeql|gitleaks:allow|deno-lint-ignore")
 DIRECTIVE = re.compile(
     r"^(?:#!|//go:|//line |//export |//extern |//\s*\+[\w./-]+|///\s*<(?:reference|amd)"
+    r"|//[a-z0-9]+:[a-z0-9]"  # Go's general form, such as //easyjson:json or //lint:ignore
+    # JBang
+    r"|//(?:DEPS|GAV|REPOS|SOURCES|FILES|JAVA|KOTLIN|GROOVY|MAIN|MODULE|MANIFEST|JAVAAGENT|PREVIEW|CDS"
+    r"|NOINTEGRATIONS|DESCRIPTION|DOCS|[A-Z]+_OPTIONS|Q:CONFIG)\b"
     r"|//\s*#(?:region|endregion)|(?:/\*|//)\s*(?:eslint|global|jshint)\b)"
-    r"|@ts-(?:ignore|expect-error|nocheck|check)|eslint-(?:disable|enable|env)|prettier-ignore"
+    r"|@ts-(?:ignore|expect-error|nocheck|check|types|self-types)|@deno-types|eslint-(?:disable|enable|env)|prettier-ignore"
     r"|webpack[A-Z]\w*\s*:|[@#]__PURE__|istanbul ignore|c8 ignore|NOSONAR|NOPMD|noinspection"
     r"|ReSharper|CHECKSTYLE|@formatter:|nolint|noqa|type:\s*ignore|pragma:|fmt:\s*(?:off|on|skip)"
     r"|pylint:|mypy:|pyright:|isort:|biome-ignore|tslint:|deno-lint-ignore|-\*-\s*coding"
@@ -104,6 +108,10 @@ DIRECTIVE = re.compile(
 # A Go example is run, and its output compared, only when it ends in this comment; the "//" lines under it
 # are the expected output.
 _GO_OUTPUT = re.compile(r"(?://|/\*)\s*(?:unordered )?output:", re.IGNORECASE)
+
+
+# An inline script metadata block (PEP 723), which tools such as "uv run" read: every line of it is a directive.
+_SCRIPT_BLOCK = re.compile(r"(?m)^# /// [a-zA-Z0-9-]+$\s(?:^#(?:| .*)$\s)+^# ///$")
 
 
 GIT_TIMEOUT_S = 120  # per git call; in a partial clone `git show` can fetch over the network
@@ -139,16 +147,23 @@ def changed_files(repo, start):
     settings, build output not ignored) are returned apart, since the clean-tree rule allows them.
     A modified file whose mode changed has the status 'mode OLD to NEW'.
     """
-    # A .gitmodules or a setting of the user's can hide a changed submodule from the diff.
-    out = git(repo, "diff", "--raw", "-z", "-M", "--ignore-submodules=none", start).split("\0")
+    # A .gitmodules or a setting of the user's can hide a changed submodule from the diff. The index refresh that
+    # "git diff" does by default drops a file that an attribute such as ident cleans back to its START version.
+    out = git(repo, "-c", "diff.autoRefreshIndex=false", "diff", "--raw", "-z", "-M", "--no-abbrev",
+              "--ignore-submodules=none", start).split("\0")
     changes, i = [], 0
     while i < len(out) - 1:
-        old_mode, new_mode, _, _, status = out[i].lstrip(":").split(" ")
+        old_mode, new_mode, old_blob, _, status = out[i].lstrip(":").split(" ")
         if status[0] in "RC":
             changes.append((status[0], out[i + 2], out[i + 1]))
             i += 3
         else:
             moded = status == "M" and old_mode != new_mode
+            # Without the refresh a file that was only touched is listed too: the bytes tell.
+            if status == "M" and not moded and old_mode.startswith("100") \
+                    and git(repo, "hash-object", "--no-filters", "--", out[i + 1]).strip() == old_blob:
+                i += 2
+                continue
             changes.append((f"mode {old_mode} to {new_mode}" if moded else status[0], out[i + 1], None))
             i += 2
     others = []
@@ -510,12 +525,14 @@ def python_shape(text):
     """
     data = text.encode("utf-8", "surrogateescape")
     tree = ast.parse(data)
+    block_lines = {n for m in _SCRIPT_BLOCK.finditer(text)
+                   for n in range(text.count("\n", 0, m.start()) + 1, text.count("\n", 0, m.end()) + 2)}
     directives, code_lines = [], set()
     before, code_end = 0, 0  # the tokens before this logical line, and the last line that holds a token
     logical = []             # this logical line; one that is only a docstring may come and go, so it doesn't count
     for tok in tokenize.tokenize(io.BytesIO(data).readline):
         if tok.type == tokenize.COMMENT:
-            if DIRECTIVE.search(tok.string):
+            if tok.start[0] in block_lines or DIRECTIVE.search(tok.string):
                 directives.append((tok.string, before + len(logical), code_end == tok.start[0], tok.start[0]))
         elif tok.type == tokenize.NEWLINE:
             if any(t.type != tokenize.STRING for t in logical):

@@ -6,6 +6,8 @@
 # A commit is documenter's when its subject starts with "Docs: " and comment_only_check.py passes on it.
 # The count is the sum of the diffs between those commits, so a comment documenter reworded is not
 # taken off twice, and never more than the whole diff. Whatever can't be checked is counted.
+# A PR that adds, changes or deletes any .gitattributes file, in its diff or in any of its commits, gets
+# nothing taken off: the whole diff counts.
 # The PR's own .gitattributes and git's settings can't lower the count: every file is counted as text, so a
 # real binary file counts too, and the comment check reads the files as committed.
 # Exit: 0 with the count on stdout, otherwise not 0 and no count (never read that as a small PR).
@@ -25,6 +27,13 @@ lines() {
 
 total=$(lines "$base...HEAD")
 [ $# -eq 1 ] || { echo "$total"; exit; }
+# Attributes decide what git shows of a file. Each commit is looked at, since a later one can undo a change,
+# and a merge where it differs from all its parents.
+attributes=':(top,icase,glob)**/.gitattributes'
+net=$(git diff --name-only --no-relative --no-renames "$base...HEAD" -- "$attributes")
+each=$(git log -c --full-history --format= --name-only --no-relative --no-renames --no-show-signature \
+  "$base..HEAD" -- "$attributes")
+[ -z "$net$each" ] || { echo "$total"; exit; }
 commits=$(git log --first-parent --format='%H %P %s' "$base..HEAD")
 tmp=$(mktemp -d)
 trap 'git worktree remove --force "$tmp/wt" 2>/dev/null || true; rm -rf "$tmp"' EXIT

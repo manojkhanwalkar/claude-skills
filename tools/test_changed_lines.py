@@ -185,6 +185,75 @@ class ChangedLinesTest(unittest.TestCase):
                               capture_output=True, text=True, timeout=60)
         self.assertEqual("6\n", done.stdout, done.stderr)
 
+    def store(self, name, data):
+        """Stage data as the file's blob, as written: "git add" would convert it by the attributes."""
+        (self.repo / name).write_bytes(data)
+        blob = self.git("hash-object", "-w", "--no-filters", name).strip()
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
+
+    def test_a_working_tree_encoding_hides_no_code(self):
+        code = java(200, name="Big")
+        for on_base in (False, True):
+            with self.subTest(attributes_on_base=on_base):
+                self.git("reset", "-q", "--hard", "origin/main")
+                self.commit("Attributes", {".gitattributes": "*.java working-tree-encoding=IBM037\n"})
+                if on_base:
+                    self.set_base()
+                # No line feed in this text, and checked out it is the same bytes as the real class.
+                self.store("Big.java", code.encode().decode("cp037").encode())
+                self.git("commit", "-q", "-m", "Add Big")
+                self.store("Big.java", code.encode())
+                self.git("commit", "-q", "-m", "Docs: Big")
+                done = self.run_script("origin/main")
+                every = self.run_script("origin/main", "--all")
+                self.assertEqual((0, every.stdout), (done.returncode, done.stdout), done.stderr)
+                self.assertGreaterEqual(int(done.stdout), 602)  # the whole class, not its two lines
+                self.git("update-ref", "refs/remotes/origin/main", self.git("rev-list", "--max-parents=0", "HEAD").strip())
+
+    def test_an_ident_keyword_already_on_the_base_hides_no_code(self):
+        old = "class A {\n  void f() {\n    /*$Id$*/\n  }\n}\n"
+        self.commit("Attributes", {".gitattributes": "*.java ident\n", "A.java": old})
+        self.set_base()
+        self.store("A.java", old.replace("$Id$*/", "$Id:*/System.exit(1);/*$*/").encode())
+        self.git("commit", "-q", "-m", "Docs: A")
+        self.assert_count(2)
+
+    def test_a_pr_that_touches_any_attributes_file_gets_nothing_left_out(self):
+        (self.repo / "sub").mkdir()
+        self.commit("Attributes", {".gitattributes": "*.txt text\n", "sub/.gitattributes": "*.md text\n"})
+        self.set_base()
+        start = self.git("rev-parse", "HEAD").strip()
+
+        def honest():
+            self.git("reset", "-q", "--hard", start)
+            self.commit("Add A", {"A.java": java(85)})
+            self.commit("Docs: first pass", {"A.java": java(85, "Returns its number.")})
+            self.assert_count(257)
+
+        with self.subTest("an unrelated line changes"):
+            honest()
+            self.commit("Text", {".gitattributes": "*.csv text\n"})
+            self.assert_count(344)
+        with self.subTest("a folder's file is deleted"):
+            honest()
+            self.git("rm", "-q", "sub/.gitattributes")
+            self.commit("Drop", {})
+            self.assert_count(343)
+        with self.subTest("a later commit undoes the change"):
+            honest()
+            self.commit("Text", {".gitattributes": "*.csv text\n"})
+            self.commit("Undo", {".gitattributes": "*.txt text\n"})
+            self.assert_count(342)
+        with self.subTest("only merge commits hold the change and its undoing"):
+            honest()
+            for side, attributes in (("one", "*.csv text\n"), ("two", "*.txt text\n")):
+                self.git("checkout", "-q", "-B", side, start)
+                self.commit(side, {f"{side}.txt": ""})
+                self.git("checkout", "-q", "pr")
+                self.git("merge", "-q", "--no-ff", "--no-commit", side)
+                self.commit("Merge", {".gitattributes": attributes})
+            self.assert_count(342)
+
     def test_work_on_the_base_that_the_pr_has_not_merged_is_not_counted(self):
         self.commit("Add A", {"A.java": java(60)})
         self.commit("Docs: first pass", {"A.java": java(60, "Returns its number.")})

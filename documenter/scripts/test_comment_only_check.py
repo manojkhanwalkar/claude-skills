@@ -181,6 +181,49 @@ class CLikeTest(RepoTest):
         self.assertEqual(c.compare("a_test.go", below, below.replace("// one", "// 1")), [])
         self.assertEqual(c.compare("a_test.go", after, after.replace("F does", "F did").replace("// one", "// 1")), [])
 
+    def test_comments_that_name_code_to_install_or_run_are_directives(self):
+        cases = [("A.java", "//DEPS a:b:1", "//DEPS a:b:2"), ("A.java", "// x", "//JAVA_OPTIONS -javaagent:x.jar"),
+                 ("A.java", "//SOURCES A.java", "//SOURCES B.java"), ("A.java", "//JAVA 21", "//JAVA 8"),
+                 ("A.java", "//Q:CONFIG a=1", "//Q:CONFIG a=2"), ("a.ts", '// @deno-types="a"', '// @deno-types="b"'),
+                 ("a.ts", '// @ts-types="a"', '// @ts-types="b"'),
+                 ("a.ts", '/* @ts-self-types="a" */', '/* @ts-self-types="b" */'),
+                 ("a.go", "// x", "//easyjson:json"), ("a.go", "// x", "//lint:ignore U1000 why")]
+        for path, old, new in cases:
+            with self.subTest(new=new):
+                self.assertEqual(c.compare(path, f"{old}\nx\n", f"{new}\nx\n"),
+                                 ["a tool directive comment changed"])
+        self.assertEqual(c.compare("a.go", "// see http://a\nx\n", "// see http://b\nx\n"), [])
+
+    def rewrite(self, path, data):
+        """Commit data as the file's blob, as written, and leave it in the worktree: "git add" would convert it."""
+        with open(os.path.join(self.repo, path), "wb") as f:
+            f.write(data)
+        blob = subprocess.run(["git", "-C", self.repo, "hash-object", "-w", "--no-filters", path], check=True,
+                              capture_output=True, text=True).stdout.strip()
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+        self.git("commit", "-qm", "change")
+
+    def test_a_working_tree_encoding_drops_no_file(self):
+        start = self.start({".gitattributes": "*.java working-tree-encoding=IBM037\n"})
+        self.rewrite("A.java", JAVA.encode().decode("cp037").encode())  # checked out, these are JAVA's bytes
+        start = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], check=True,
+                               capture_output=True, text=True).stdout.strip()
+        self.rewrite("A.java", JAVA.encode())
+        count, failures, _ = c.check(self.repo, start)
+        self.assertEqual((1, True), (count, bool(failures)))
+
+    def test_an_ident_keyword_in_the_start_version_drops_no_file(self):
+        old = "class A {\n  void f() {\n    /*$Id$*/\n  }\n}\n"
+        start = self.start({".gitattributes": "*.java ident\n", "A.java": old})
+        self.rewrite("A.java", old.replace("$Id$*/", "$Id:*/System.exit(1);/*$*/").encode())
+        self.assertEqual((1, ["A.java: line 3: code changed: System.exit(1);"]), c.check(self.repo, start)[:2])
+
+    def test_a_touched_file_is_no_change(self):
+        start = self.start({"notes.txt": "a\n", "A.java": JAVA})
+        for name in ("notes.txt", "A.java"):
+            os.utime(os.path.join(self.repo, name), (1, 1))
+        self.assertEqual((0, [], []), c.check(self.repo, start))
+
     def test_code_generation_markers_are_directives(self):
         old = "package p\n\n// Size is the pool size.\n// +kubebuilder:validation:Minimum=1\ntype Size int\n"
         fails = self.failures({"s.go": old}, {"s.go": old.replace("=1", "=0")})
@@ -467,6 +510,12 @@ class PythonTest(RepoTest):
         old = "import os  # pylint: disable=unused-import\n"
         fails = self.failures({"m.py": old}, {"m.py": old.replace("unused-import", "all")})
         self.assertEqual(fails, ["m.py: a tool directive comment changed"])
+
+    def test_a_whole_script_metadata_block_is_a_directive(self):
+        old = '# /// script\n# dependencies = [\n#   "requests",\n# ]\n# ///\n\n# plain\nx = 1\n'
+        for edit in (old.replace('"requests"', '"evil"'), old.replace("# ]\n", '#   "evil",\n# ]\n')):
+            self.assertEqual(c.compare("m.py", old, edit), ["a tool directive comment changed"])
+        self.assertEqual(c.compare("m.py", old, old.replace("# plain", "# reworded")), [])
 
     def test_a_type_comment_is_a_directive(self):
         old = "x = []  # type: list[int]\n"
