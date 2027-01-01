@@ -1,8 +1,8 @@
 # manoj-maintenance
 
-Keeping the skills themselves cheap and well routed. Generated from [https://github.com/manojkhanwalkar/claude-skills](https://github.com/manojkhanwalkar/claude-skills) by `tools/skill_index.py build-plugin`; change the skills there, not here.
+Keeping the skills themselves consistent, cheap and well routed. Generated from [https://github.com/manojkhanwalkar/claude-skills](https://github.com/manojkhanwalkar/claude-skills) by `tools/skill_index.py build-plugin`; change the skills there, not here.
 
-Skills: `token-efficiency-review`, `skill-routing-check`.
+Skills: `token-efficiency-review`, `skill-routing-check`, `skills-review`.
 
 Install it beside `manoj-core` (pull request review, CI and merge upkeep), from the marketplace that lists every category:
 
