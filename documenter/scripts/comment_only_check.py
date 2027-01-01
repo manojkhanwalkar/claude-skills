@@ -81,7 +81,6 @@ _JAVA_ESCAPE = re.compile(r"(?<!\\)(?:\\\\)*\\u+([0-9a-fA-F]{4})")
 _JAVA_ACTIVE = frozenset("\n\r*/\"'\\")
 _INTERPRETER = re.compile(r"#!(?!\s*\[)[^\n]*")  # the first line of a script is no code; "#![...]" is, in Rust
 _CSHARP_SKIP = re.compile(r"^[ \t]*#[ \t]*(?:if|elif|else|endif)\b", re.M)
-_HTML_COMMENT = re.compile(r"<!--|(?:\A|\n)[ \t]*-->")  # a comment up to the end of the line in a JavaScript script
 _JSX_SPACE = re.compile(r"(?<=\S)(?:[ \t]{2,}|\t)(?=\S)")
 _OPERATOR = frozenset("!#%&*+-./:<=>?@\\^|~")
 _REMOVED = re.compile("(?<![ \t])[ \t]*\x04[ \t\x04]*")
@@ -167,6 +166,18 @@ def kind(path):
     return "c" if ext in C_LIKE else "python" if ext in PYTHON else None
 
 
+def _html_comment(text, pos, end, after_comment):
+    """Where the code text[pos:end] of a JavaScript script has "<!--", or "-->" first in its line, or -1. Both
+    start a comment there that runs to the end of the line. after_comment: no code comes before pos in its line."""
+    close = text.find("-->", pos, end)
+    while close >= 0:
+        line = text.rfind("\n", pos, close) + 1
+        if (line or after_comment) and not text[line or pos:close].strip():
+            return close
+        close = text.find("-->", close + 1, end)
+    return text.find("<!--", pos, end)
+
+
 class _Unsure(Exception):
     """The lexer can't tell what is a string, a comment or a regex literal; args[0] is the offset."""
 
@@ -207,9 +218,8 @@ class _Lexer:
         for is_comment, start, end in [*found, (True, len(text), len(text))]:
             if (m := _LINE_END.search(text, pos, end if is_comment else start)):
                 raise _Unsure(m.start())
-            for m in _HTML_COMMENT.finditer(text[pos:start]) if language == "js" else ():
-                if m.start() or after_comment or m.group() == "<!--":
-                    raise _Unsure(pos + m.start())
+            if language == "js" and (at := _html_comment(text, pos, start, after_comment)) >= 0:
+                raise _Unsure(at)
             if language == "csharp" and (m := _CSHARP_SKIP.search(text, start, end)):
                 raise _Unsure(m.start())             # one build may skip where it starts, and another where it ends
             pos, after_comment = end, is_comment

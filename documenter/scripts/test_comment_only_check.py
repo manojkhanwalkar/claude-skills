@@ -409,7 +409,7 @@ class LexerTest(unittest.TestCase):
 
     def test_comments_that_only_one_reading_of_the_file_has(self):
         for text in ("x = 1 <!-- /*\nrun(1)\n//*/\n", "--> /*\nrun(1)\n//*/\n", "/* a\n*/ --> it\n",
-                     's = "a"--> 0; y <!-- 1\n'):
+                     's = "a"--> 0; y <!-- 1\n', 's = "a"\n--> /*\nrun(1)\n//*/\n', 's = "a"\n \t--> /*\nrun(1)\n//*/\n'):
             self.unsure("a.js", text, text.replace("run(1)", "run(2)"))
         self.assertEqual(c.compare("a.js", 'while (n --> 0) s = "<!--"\n', 'while (n --> 0) s = "<!--" // c\n'), [])
         text = '#if DEBUG\n{}\n#endif\nRun(1);\n#if DEBUG\n{}\n#endif\n'
