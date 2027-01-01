@@ -27,11 +27,12 @@ Read the project memory (found as `${CLAUDE_SKILL_DIR}/../CONVENTIONS.md` says) 
 |---|---|
 | Local clone | Uncommitted and untracked work, stashes, commits not pushed, worktrees and branches with no PR |
 | Default-branch CI | The latest finished run of each workflow, with the query in `${CLAUDE_SKILL_DIR}/../pr-triage/SKILL.md`, Phase 1 |
-| PRs, issues, security alerts | The open ones, with the same file's Phase 1 queries (checks, mergeability, review state; Dependabot and secret-scanning alerts) |
+| PRs, security alerts | The open ones, with the same file's Phase 1 queries (checks, mergeability, review state; Dependabot and secret-scanning alerts), plus code-scanning (CodeQL) alerts: `gh api 'repos/<r>/code-scanning/alerts?state=open&per_page=100' --paginate` |
+| Issues | `gh issue list -R <r> --state open --limit 200 --json number,title,labels,author,updatedAt` (say when the list hits the limit) |
 | Spec | The spec the repository or memory names (`spec/`, a spec file, a linked doc): each acceptance item as **Done** (name the file, test or merged PR), **Open**, or **Not verified**. A ticked box alone is a claim. A `spec-author --check` result for this commit can be used as it stands |
 | Findings | Open or Deferred rows in findings comments written by the repository owner or the current `gh` user, on open PRs and on PRs merged since the last deep review; `security/*.md`, `~/.claude/security-reports/<repo>/` and `docs/ACCESSIBILITY-REVIEW.md` (say which commit each audited) |
 | Docs | Pending doc or diagram work in memory, and merges newer than the last recorded sync |
-| Due reviews | From the repository: `python3 -I "${CLAUDE_SKILL_DIR}/../post-merge-sync/scripts/deep_review_due.py" --base <default>`, with `--since` and `--deferred` when memory records them. Baseline audits the user's rules require and memory has no record of are **Not verified**, not due for certain |
+| Due reviews | `GH_REPO=<owner>/<repo> python3 -I "${CLAUDE_SKILL_DIR}/../post-merge-sync/scripts/deep_review_due.py" --base <default>` (the variable makes it work without a clone), with `--since` and `--deferred` when memory records them. Baseline audits the user's rules require and memory has no record of are **Not verified**, not due for certain |
 | Owner questions | "Needs the owner" entries, blocked steps, decisions listed as open in a PR, findings comment or design doc, and whether `~/.claude/STOP` exists |
 
 A source that fails or can't be read (rate limit, 403, no memory, no spec) is **unknown**: say so under **Not checked**. Never turn it into "none".
@@ -40,7 +41,7 @@ A source that fails or can't be read (rate limit, 403, no memory, no spec) is **
 
 Put each item in the first band that fits, oldest first within a band:
 
-1. **Broken now:** red default-branch CI, open secret or critical security alerts, open Critical or High findings.
+1. **Broken now:** red default-branch CI, open secret alerts, critical or high security alerts, open Critical or High findings.
 2. **Waiting on the user:** questions and blocked steps that hold other work.
 3. **Nearly done:** green PRs, open PRs with failing checks or conflicts, work that is uncommitted, unpushed or has no PR.
 4. **Unmet spec items.**
