@@ -127,6 +127,24 @@ class UsageReportTest(unittest.TestCase):
         self.assertNotIn("xxxxx", out)
         self.assertNotIn("summary", out.lower())
 
+    def test_a_skill_argument_that_is_no_name_is_counted_as_other(self):
+        calls = ["pr-review", "plugin:skill", f"x | {MARKER}", "a\nb", "y" * 65, ""]
+        (self.root / "-home-me-proj" / "s2.jsonl").write_text(json.dumps(assistant(
+            NOW, [(f"k{i}", "Skill", {"skill": name}) for i, name in enumerate(calls)], msg_id="k")))
+        r = self.run_report()
+        self.assertEqual({"pr-review": 2, "/clear": 1, "/post-merge-sync": 1, "plugin:skill": 1, "other": 4},
+                         r["skills"])
+        self.assertNotIn(MARKER, u.markdown(r) + json.dumps(r))
+
+    def test_a_transcript_that_cannot_be_read_is_left_out_and_counted(self):
+        self.assertNotIn("could not be read", u.markdown(self.run_report()))
+        project = self.root / "-home-me-proj"
+        (project / "s0.jsonl").symlink_to(self.root / "gone")                          # removed since the listing
+        (project / "s1" / "subagents" / "agent-a0.jsonl").symlink_to(self.root / "gone")
+        r = self.run_report()
+        self.assertEqual((2, 1160, 2), (r["unreadable_files"], r["main_tokens"], r["agents"]))
+        self.assertIn("\n- Transcripts left out because they could not be read: 2\n- Main", u.markdown(r))
+
     def test_command_head(self):
         self.assertEqual("gh pr", u.command_head("gh pr checks 3"))
         self.assertEqual("python3", u.command_head("/usr/bin/python3 -I x.py"))
