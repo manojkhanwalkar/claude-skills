@@ -1,6 +1,6 @@
 # Skills and working rules
 
-A guided tour of this repository for someone meeting it for the first time: what the 46 skills are, how to install them, how they fit together, and the working rules they enforce.
+A guided tour of this repository for someone meeting it for the first time: what the 49 skills are, how to install them, how they fit together, and the working rules they enforce.
 
 - [Why this exists](#why-this-exists)
 - [Install](#install)
@@ -13,7 +13,7 @@ A guided tour of this repository for someone meeting it for the first time: what
 
 ## Why this exists
 
-This is a set of 46 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
+This is a set of 49 [Claude Code](https://claude.com/claude-code) skills for an everyday engineering workflow: open a pull request, review it, check it, fix it, merge it, and keep the codebase healthy afterwards. Each skill is a written procedure Claude follows, with a few small bundled scripts where a check is better done by code than by judgement.
 
 The skills exist to make a few habits automatic, whoever (or whatever) writes the code:
 
@@ -53,6 +53,7 @@ You can name a skill or just describe what you want; Claude matches the request 
 | Review without merging | `/manoj-skills:pr-review 42 --no-merge` |
 | Fix a red build | "CI is failing on PR 42", or `/manoj-skills:fix-ci 42` |
 | See what is waiting across your repositories | `/manoj-skills:pr-triage --all` (a plan only; add `--apply` to act) |
+| See what is left on one project | "What work is pending here?", or `/manoj-skills:project-status` |
 | Audit a project's security | `/manoj-skills:owasp-top10`, then `--fix` for the confirmed findings |
 | Raise test coverage | "Get this module to 95%", or `/manoj-skills:test-gen src/billing` |
 | Clean up a whole codebase | `/manoj-skills:deep-review --report-only` first, to see the findings |
@@ -151,6 +152,9 @@ Improving a codebase rather than a single change, in small steps verified by the
 |---|---|
 | `token-efficiency-review` | Measures how Claude Code spent tokens since the last review, from local transcripts and with numbers only, and proposes rule and skill changes through a reviewed PR. |
 | `skill-routing-check` | Tests that prompts reach the right skill and tightens descriptions that send them elsewhere. |
+| `project-status` | Says what is left on a project, ranked, from git, GitHub, the spec, open findings and docs. It changes nothing. |
+| `repo-baseline` | Reports where a repository has fallen behind your standard setup and templates; `--fix` ships the file changes as one PR and asks before touching settings or permissions. |
+| `skills-review` | Reads the skills, templates and `CLAUDE.md` together for contradictions, steps that cannot run and gates nobody runs. |
 
 ## How they work together
 

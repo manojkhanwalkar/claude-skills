@@ -14,7 +14,9 @@
         "review-guidelines",
         "test-gen",
         "documenter",
-        "deep-review"
+        "deep-review",
+        "project-status",
+        "repo-baseline"
       ]
     },
     "security": {
@@ -72,10 +74,11 @@
       ]
     },
     "maintenance": {
-      "description": "Keeping the skills themselves cheap and well routed",
+      "description": "Keeping the skills themselves consistent, cheap and well routed",
       "skills": [
         "token-efficiency-review",
-        "skill-routing-check"
+        "skill-routing-check",
+        "skills-review"
       ]
     }
   }

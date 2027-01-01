@@ -67,7 +67,7 @@
         "repo": "manojkhanwalkar/claude-skills",
         "ref": "plugin/maintenance"
       },
-      "description": "Keeping the skills themselves cheap and well routed",
+      "description": "Keeping the skills themselves consistent, cheap and well routed",
       "license": "Apache-2.0"
     }
   ]

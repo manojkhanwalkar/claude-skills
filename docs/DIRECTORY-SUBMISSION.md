@@ -170,6 +170,10 @@ The plugin holds only skills, which load in chat, Cowork and Claude Code [platfo
 | crypto-review, llm-cost-optimizer, mcp-apps-ui | Project files, build tools | Yes | Partly | Partly: review pasted code, drafts only |
 | slo-runbook | A spec, project files; `--drill` needs Docker | Yes | Partly: SLOs and runbooks from a spec | Partly: SLOs and runbooks from a pasted spec |
 | skill-routing-check | The skills repository, `claude -p` sessions | Yes | No | No |
+| project-status | `git`, `gh`, a checkout | Yes | No | No |
+| repo-baseline | `git`, `gh`, a checkout for `--fix` | Yes | No | No |
+| skills-review | The skill files; `git`, `gh` and a checkout for `--diff` and `--fix` | Yes | Partly: report on a skills folder | Partly: review pasted skill files |
+| logic-flaw-audit | Project files, build tools for the runtime tests | Yes | Partly | Partly: review pasted code, drafts only |
 
 **Verdict:** submit the whole plugin, not a separate Claude Code-only one. Every skill works in Claude Code, and none breaks anything elsewhere: on claude.ai and Cowork the review and audit skills can still report on code they are given, and the rest say what they need. A split would mean two listings and two names to keep in step. The description says so up front ("Built for Claude Code; most need git, gh and a shell"), and the README repeats it, so a reviewer or a chat user isn't surprised.
 
