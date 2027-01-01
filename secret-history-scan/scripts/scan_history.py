@@ -453,7 +453,7 @@ def report_binary(binary: list) -> None:
         return
     paths = sorted(set(binary))
     more = f" and {len(paths) - BINARY_SHOWN} more" if len(paths) > BINARY_SHOWN else ""
-    print(f"note: {len(paths)} file(s) not scanned (binary, UTF-16, or marked -diff or binary in .git/info/attributes): "
+    print(f"note: {len(paths)} file(s) not scanned (binary, UTF-16, or marked -diff or binary by a git attribute): "
           + ", ".join(mask_known(path) for path in paths[:BINARY_SHOWN]) + more, file=sys.stderr)
 
 
