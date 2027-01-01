@@ -103,6 +103,98 @@ class ChangedLinesTest(unittest.TestCase):
         self.git("merge", "-q", "--no-ff", "-m", "Docs: merge", "base")
         self.assert_count(242)  # the merge can't be split from the PR's work: the whole diff
 
+    def test_the_prs_attributes_hide_no_lines(self):
+        marks = ("-diff", "binary", "-text", "linguist-generated", "diff=hide")
+        self.git("config", "diff.hide.binary", "true")
+        self.git("config", "diff.hide.textconv", "true")
+        for mark in marks:
+            with self.subTest(mark=mark):
+                self.git("reset", "-q", "--hard", "origin/main")
+                self.commit("Add Big", {"Big.java": java(200, name="Big"), ".gitattributes": f"*.java {mark}\n"})
+                self.assert_count(603)
+                self.assert_count(603, "--all")
+
+    def test_the_users_git_settings_hide_no_lines(self):
+        (self.repo / "sub").mkdir()
+        self.commit("Add A", {"sub/keep": "", "A.java": java(100)})
+        attributes = self.root / "attributes"
+        attributes.write_text("*.java -diff\n", encoding="utf-8")
+        for name, value in (("core.attributesFile", str(attributes)), ("core.bigFileThreshold", "10"),
+                            ("color.diff", "always"), ("diff.external", "true"), ("diff.noprefix", "true"),
+                            ("diff.relative", "true"), ("log.showSignature", "true")):
+            with self.subTest(config=name):
+                self.git("config", name, value)
+                done = subprocess.run([str(SCRIPT), "origin/main"], cwd=self.repo / "sub", env=self.env,
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual("302\n", done.stdout, done.stderr)
+                self.git("config", "--unset", name)
+
+    def test_a_replace_ref_hides_no_lines(self):
+        self.commit("Add A", {"A.java": java(100)})
+        empty = self.git("hash-object", "-w", "Old.java").strip()
+        self.git("replace", self.git("rev-parse", "HEAD:A.java").strip(), empty)
+        self.assert_count(302)
+
+    def test_renames_and_mode_changes_count_as_github_counts_them(self):
+        self.git("config", "diff.renames", "copies")
+        (self.repo / "Old.java").chmod(0o700)
+        self.commit("Mode", {})
+        self.assert_count(0)
+        self.git("mv", "Old.java", "New.java")
+        self.commit("Rename", {})
+        self.assert_count(0)
+        self.set_base()
+        self.commit("Copy", {"Copy.java": java(3, name="Old"), "New.java": java(3, name="Old") + "// more\n"})
+        self.assert_count(12)  # a copy is all new lines, also where the user's git looks for copies
+
+    def test_a_binary_file_counts_too_high_rather_than_not_at_all(self):
+        self.commit("Add data", {"data.bin": "\0\n" * 300})
+        self.assert_count(300)
+
+    def add_submodule(self, message, commit):
+        (self.repo / ".gitmodules").write_text(
+            '[submodule "dep"]\n  path = dep\n  url = ./dep\n  ignore = all\n', encoding="utf-8")
+        self.git("add", ".gitmodules")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{commit},dep")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+
+    def test_a_submodule_that_the_pr_hides_counts_and_is_not_a_comment(self):
+        (self.repo / "dep").mkdir()
+        self.add_submodule("Add dep", "1" * 40)
+        self.set_base()
+        self.git("update-index", "--cacheinfo", f"160000,{'2' * 40},dep")
+        self.git("commit", "-q", "-m", "Docs: comments")
+        self.assert_count(2)
+        self.assert_count(2, "--all")
+
+    def test_an_attribute_that_rewrites_the_checkout_hides_no_code(self):
+        self.commit("Attributes", {".gitattributes": "*.java ident\n"})
+        self.set_base()
+        self.commit("Add A", {"A.java": java(1)})
+        # Checked out, ident turns everything between "$Id:" and the next "$" into a hash: the call would be gone.
+        hidden = java(1).replace("    return 0;", "    /*$Id:*/System.exit(1);/*$*/\n    return 0;")
+        # Stored as written: "git add" would clean it with the same attribute.
+        (self.repo / "A.java").write_text(hidden, encoding="utf-8")
+        blob = self.git("hash-object", "-w", "--no-filters", "A.java").strip()
+        self.git("update-index", "--cacheinfo", f"100644,{blob},A.java")
+        self.git("commit", "-q", "-m", "Docs: comment")
+        self.assert_count(6)
+        (self.repo / "sub").mkdir()
+        self.git("config", "diff.relative", "true")
+        done = subprocess.run([str(SCRIPT), "origin/main"], cwd=self.repo / "sub", env=self.env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual("6\n", done.stdout, done.stderr)
+
+    def test_work_on_the_base_that_the_pr_has_not_merged_is_not_counted(self):
+        self.commit("Add A", {"A.java": java(60)})
+        self.commit("Docs: first pass", {"A.java": java(60, "Returns its number.")})
+        self.git("checkout", "-q", "-b", "base", "origin/main")
+        self.commit("Base work", {"C.java": java(100, name="C")})
+        self.set_base()
+        self.git("checkout", "-q", "pr")
+        self.assert_count(182)
+        self.assert_count(242, "--all")
+
     def test_without_the_comment_check_everything_counts(self):
         alone = self.root / "alone" / "pr-review" / "scripts" / SCRIPT.name
         alone.parent.mkdir(parents=True)

@@ -284,7 +284,9 @@ class ScanHistoryTest(unittest.TestCase):
 
     def test_no_external_diff_command_can_run(self):
         # `git log` runs one only on request today, so the flag itself is checked.
-        with mock.patch.object(scan_history.subprocess, "Popen", side_effect=OSError("stop")) as popen:
+        done = subprocess.CompletedProcess([], 0, "tree\n", "")
+        with mock.patch.object(scan_history, "git", return_value=done), \
+                mock.patch.object(scan_history.subprocess, "Popen", side_effect=OSError("stop")) as popen:
             with self.assertRaises(scan_history.ScanError):
                 list(scan_history.added_lines(self.repo, reflog=False))
         self.assertIn("--no-ext-diff", popen.call_args.args[0])
@@ -303,7 +305,8 @@ class ScanHistoryTest(unittest.TestCase):
         self.assertEqual(self.run_main(str(self.repo))[0], 1)
 
     def test_files_git_treats_as_binary_are_named(self):
-        self.commit(".gitattributes", "*.env -diff\n", "attributes")
+        (self.repo / ".git" / "info").mkdir(exist_ok=True)
+        (self.repo / ".git" / "info" / "attributes").write_text("*.env -diff\n")
         self.commit("a.env", f"key={FAKE_AWS}\n", "marked")
         self.commit_bytes("wide.txt", f"key={FAKE_AWS}\n".encode("utf-16"))
         self.commit_bytes(f"{FAKE_GH}.bin", b"\0")  # a file name can hold a secret too
@@ -314,6 +317,20 @@ class ScanHistoryTest(unittest.TestCase):
         self.assertIn("note: 3 file(s) not scanned", err)
         self.assertIn("a.env, ghp_…(40 chars).bin, wide.txt", err)
         self.assertNotIn(FAKE_GH, err)
+
+    def test_attributes_of_the_repository_or_the_user_hide_no_file(self):
+        user = Path(self.tmp.name) / "attributes"
+        user.write_text("*.py -diff\n")
+        git(self.repo, "config", "core.attributesFile", str(user))
+        git(self.repo, "config", "core.bigFileThreshold", "10")
+        self.commit(".gitattributes", "*.env -diff\n*.txt binary\n*.cfg diff=x\n", "attributes")
+        git(self.repo, "config", "diff.x.binary", "true")
+        for name, value in (("a.env", FAKE_AWS), ("b.txt", FAKE_GH), ("c.cfg", FAKE_GENERIC), ("d.py", FAKE_AWS + "A")):
+            self.commit(name, f'password = "{value}"\n', name)
+        code, out, err = self.run_main(str(self.repo))
+        self.assertEqual(sorted(path for f in json.loads(out) for path in f["paths"]),
+                         ["a.env", "b.txt", "c.cfg", "d.py"])
+        self.assertNotIn("not scanned", err)
 
     def test_a_long_list_of_binary_files_is_cut_but_counted(self):
         err = io.StringIO()

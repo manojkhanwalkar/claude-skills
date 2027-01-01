@@ -145,6 +145,42 @@ class CLikeTest(RepoTest):
         fails = self.failures({"S.java": old}, {"S.java": old.replace("a  b", "a b")})
         self.assertEqual(fails, ['S.java: line 2: code changed: String s = "a b";'])
 
+    def test_every_directive_name_is_protected(self):
+        names = ("go:build linux", "line a.go:1", "export F", "extern f", " +build linux", "+kubebuilder:object",
+                 "/ <reference types=x />", "/ <amd-module />", "#region A", "#endregion", " eslint no-alert: 0",
+                 " global window", " jshint esversion: 6", "@ts-ignore", "@ts-expect-error", "@ts-nocheck",
+                 "@ts-check", "eslint-disable", "eslint-enable", "eslint-env node", "prettier-ignore",
+                 'webpackChunkName: "a"', "#__PURE__", "@__PURE__", "istanbul ignore next", "c8 ignore next",
+                 "v8 ignore next", "NOSONAR", "NOPMD", "noinspection unused", "ReSharper disable All",
+                 "CHECKSTYLE:OFF", "@formatter:off", "nolint", "noqa", "type: ignore", "pragma: no cover",
+                 "fmt: off", "fmt: on", "fmt: skip", "pylint: disable=x", "mypy: ignore-errors", "pyright: basic",
+                 "isort: skip", "biome-ignore lint: x", "tslint:disable", "deno-lint-ignore", "-*- coding: utf-8 -*-",
+                 "nosemgrep", "nosec", "gitleaks:allow", "codeql[js/x]", "lgtm", "spotless:off", "spotless:on",
+                 "swiftlint:disable all", "@jsx h", "@flow", "$NON-NLS-1$", "@vite-ignore", "@Router /a [get]",
+                 "@Param id path int true", "@Success 200", "@Failure 400", "@Summary a", "@Description a",
+                 "@Tags a", "@Accept json", "@Produce json", "@Security key", "@ID a",
+                 " swift-tools-version:5.9", "@jest-environment jsdom", "@vitest-environment node",
+                 "ktlint-disable", "ktlint-enable", "Stryker disable all", "Stryker restore all")
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual(c.compare("a.ts", f"//{name}\na();\n", "// why\na();\n"),
+                                 ["a tool directive comment changed"])
+
+    def test_a_go_examples_expected_output_is_protected(self):
+        old = "func ExampleF() {\n\tF()\n\t// Output:\n\t// a  b\n\t// c\n}\n"
+        for edit in (old.replace("// Output:", "// prints:"), old.replace("a  b", "a b"), old.replace("// c", "// d"),
+                     old.replace("\t// c\n", "")):
+            with self.subTest(edit=edit):
+                self.assertEqual(c.compare("a_test.go", old, edit), ["a tool directive comment changed"])
+        for first in ("// Unordered output: 1", "/* output: 1 */"):
+            self.assertEqual(c.compare("a_test.go", first + "\n", "// one\n"), ["a tool directive comment changed"])
+        # Not a test file, or not part of the output: an ordinary comment.
+        self.assertEqual(c.compare("a.go", old, old.replace("// c", "// d")), [])
+        after = old.replace("}\n", "}\n\n// F does.\nfunc F() {} // one\n")
+        below = "\t// Output: 1\n\tf() // one\n"
+        self.assertEqual(c.compare("a_test.go", below, below.replace("// one", "// 1")), [])
+        self.assertEqual(c.compare("a_test.go", after, after.replace("F does", "F did").replace("// one", "// 1")), [])
+
     def test_code_generation_markers_are_directives(self):
         old = "package p\n\n// Size is the pool size.\n// +kubebuilder:validation:Minimum=1\ntype Size int\n"
         fails = self.failures({"s.go": old}, {"s.go": old.replace("=1", "=0")})
@@ -548,6 +584,13 @@ class FilesTest(RepoTest):
     def test_unsupported_file_fails(self):
         fails = self.failures({"README.md": "x\n"}, {"README.md": "y\n"})
         self.assertEqual(fails, ["README.md: not a supported source file"])
+
+    def test_a_submodule_hidden_from_the_diff_fails(self):
+        start = self.start({".gitmodules": '[submodule "d"]\n  path = d\n  url = ./d\n  ignore = all\n'})
+        os.mkdir(os.path.join(self.repo, "d"))
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},d")
+        self.git("commit", "-qm", "add")
+        self.assertEqual(c.check(self.repo, start)[1], ["d: not a supported source file"])
 
     def test_type_change_fails(self):
         start = self.start({"A.java": JAVA})

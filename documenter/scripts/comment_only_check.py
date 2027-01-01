@@ -98,7 +98,13 @@ DIRECTIVE = re.compile(
     r"|pylint:|mypy:|pyright:|isort:|biome-ignore|tslint:|deno-lint-ignore|-\*-\s*coding"
     r"|\bnosemgrep\b|\bnosec\b|gitleaks:allow|\bcodeql\s*\[|\blgtm\b|v8 ignore|spotless:(?:off|on)|^#\s*type:"
     r"|swiftlint:|@jsx|@flow\b|NON-NLS|@vite-ignore"
+    r"|swift-tools-version|@(?:jest|vitest)-environment|ktlint-(?:disable|enable)|Stryker (?:disable|restore)"
     r"|@(?:Router|Param|Success|Failure|Summary|Description|Tags|Accept|Produce|Security|ID)\b")
+
+
+# A Go example is run, and its output compared, only when it ends in this comment; the "//" lines under it
+# are the expected output.
+_GO_OUTPUT = re.compile(r"(?://|/\*)\s*(?:unordered )?output:", re.IGNORECASE)
 
 
 GIT_TIMEOUT_S = 120  # per git call; in a partial clone `git show` can fetch over the network
@@ -134,7 +140,8 @@ def changed_files(repo, start):
     settings, build output not ignored) are returned apart, since the clean-tree rule allows them.
     A modified file whose mode changed has the status 'mode OLD to NEW'.
     """
-    out = git(repo, "diff", "--raw", "-z", "-M", start).split("\0")
+    # A .gitmodules or a setting of the user's can hide a changed submodule from the diff.
+    out = git(repo, "diff", "--raw", "-z", "-M", "--ignore-submodules=none", start).split("\0")
     changes, i = [], 0
     while i < len(out) - 1:
         old_mode, new_mode, _, _, status = out[i].lstrip(":").split(" ")
@@ -414,6 +421,7 @@ def split_c_like(text, path):
     told from a comment.
     """
     directives, pieces, pos, seen, line = [], [], 0, 0, 0
+    go_test, output_line = path.endswith("_test.go"), -2  # the last line of a Go example's expected output
     for is_comment, start, end in _Lexer(text, path).spans():
         token = text[start:end]
         first = line + text.count("\n", pos, start)
@@ -421,8 +429,13 @@ def split_c_like(text, path):
         kept = "" if is_comment else token.replace(" ", "\x01").replace("\t", "\x02").replace("\n", "\x03\n")
         pieces += [text[pos:start], kept or "\x04" + "\n" * (line - first)]  # a blank line in a string is kept too
         seen += _size(text[pos:start]) + _size(kept)
-        if is_comment and DIRECTIVE.search(token):
-            directives.append((" ".join(token.split()), seen, first, line))
+        output = is_comment and go_test and bool(_GO_OUTPUT.match(token) or first == output_line + 1
+                                                 and not text[text.rfind("\n", 0, start) + 1:start].strip())
+        if output:
+            output_line = line
+        if is_comment and (output or DIRECTIVE.search(token)):
+            # Expected output is compared as written; elsewhere the width of white space doesn't matter.
+            directives.append((token.rstrip() if output else " ".join(token.split()), seen, first, line))
         pos = end
     pieces.append(text[pos:])
     code = _REMOVED.sub(_space_left, "".join(pieces)).split("\n")

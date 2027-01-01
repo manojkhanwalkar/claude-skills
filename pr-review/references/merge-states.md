@@ -4,7 +4,7 @@ Read by `pr-review` Phase 5 when the PR isn't simply `CLEAN` after a green run.
 
 ## Conflicts (`DIRTY`)
 
-**`DIRTY` (conflicts):** resolve them on the branch the way the `resolve-conflicts` skill does (merge the base, keep both sides' intent, regenerate lockfiles and generated files, build and test). Ask the user if the intent is unclear. If the resolution changed reviewed code beyond taking one side, review the resolution itself (`git show --remerge-diff HEAD`, git 2.36 or later) before merging. A resolution that adds production logic gets the delta review of Phase 3, by a fresh agent that didn't write it, on a PR of any size; for any other, your own look at that diff is enough. Fix the confirmed Critical, High and Medium findings first.
+**`DIRTY` (conflicts):** resolve them on the branch the way the `resolve-conflicts` skill does (merge the base, keep both sides' intent, regenerate lockfiles and generated files, build and test). Ask the user if the intent is unclear. If the resolution changed reviewed code beyond taking one side, review the resolution itself (`git show --remerge-diff HEAD`, git 2.36 or later; add `--text` when either side changes `.gitattributes`) before merging. A resolution that adds production logic gets the delta review of Phase 3, by a fresh agent that didn't write it, on a PR of any size; for any other, your own look at that diff is enough. Fix the confirmed Critical, High and Medium findings first.
 
 ## CI outcomes
 

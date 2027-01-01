@@ -6,8 +6,9 @@ Usage:
 
 Reads every commit reachable from any ref (and the reflog with --reflog), including what merge
 commits add relative to their first parent, and checks the lines each commit added. Files git
-treats as binary (also UTF-16 text, and text marked -diff or binary in .gitattributes) are not
-scanned; they are counted and listed on stderr. A shallow clone is an error, since most of its
+treats as binary (such as UTF-16 text) are not scanned; they are counted and listed on stderr.
+With git 2.41 or later a .gitattributes file or core.attributesFile can't make a text file binary;
+.git/info/attributes still can. A shallow clone is an error, since most of its
 history is missing. A secret's value is never printed or written: a finding carries a masked form
 and a keyed fingerprint (HMAC-SHA256 with a local key), which is what an allow-list file lists,
 one per line, with '#' comments. Fingerprints are only comparable on machines that share the key.
@@ -228,10 +229,14 @@ def added_lines(repo: Path, reflog: bool, binary: list | None = None):
     Parses the diff with a state machine, so an added line that looks like a header can't
     change the current file, and quoted paths are decoded. Lines end at a line feed only, as git
     counts them: a carriage return inside a line stays in its text. Options that the user's git
-    config could change are set here. The path of each binary file version git doesn't show is
+    config could change are set here, and attributes (-diff, binary) from .gitattributes files and
+    core.attributesFile are ignored, so they can't hide a text file. The path of each binary file version git doesn't show is
     appended to `binary`.
     """
-    args = ["-c", "core.quotePath=false", "-c", "log.showRoot=true", "log", "--all", "--topo-order", "--reverse", "-p",
+    # Attributes are read from this tree instead (git 2.41; an older git ignores the variable).
+    empty = git(repo, "hash-object", "-t", "tree", os.devnull).stdout.strip()
+    args = ["-c", f"core.attributesFile={os.devnull}", "-c", "core.bigFileThreshold=512m",
+            "-c", "core.quotePath=false", "-c", "log.showRoot=true", "log", "--all", "--topo-order", "--reverse", "-p",
             "--diff-merges=first-parent", "--no-color", "--no-ext-diff", "--no-textconv",
             "--no-renames", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0",
             "--unified=0", "--format=COMMIT %H %cI"]
@@ -239,7 +244,7 @@ def added_lines(repo: Path, reflog: bool, binary: list | None = None):
         args.insert(args.index("--all") + 1, "--reflog")
     try:
         proc = subprocess.Popen(["git", "-C", str(repo), *args], stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL)
+                                stderr=subprocess.DEVNULL, env={**os.environ, "GIT_ATTR_SOURCE": empty})
     except OSError as error:
         raise ScanError(f"cannot run git: {error}") from error
     commit = date = path = None
@@ -448,7 +453,7 @@ def report_binary(binary: list) -> None:
         return
     paths = sorted(set(binary))
     more = f" and {len(paths) - BINARY_SHOWN} more" if len(paths) > BINARY_SHOWN else ""
-    print(f"note: {len(paths)} file(s) not scanned (binary, UTF-16, or marked -diff or binary in .gitattributes): "
+    print(f"note: {len(paths)} file(s) not scanned (binary, UTF-16, or marked -diff or binary in .git/info/attributes): "
           + ", ".join(mask_known(path) for path in paths[:BINARY_SHOWN]) + more, file=sys.stderr)
 
 
