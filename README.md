@@ -1,6 +1,6 @@
 # Claude Code skills
 
-46 [Claude Code](https://claude.com/claude-code) skills that take code from pull request to merge, check it for security, compliance and accessibility, and build, port or test software along the way. Install them as a plugin (see [Install](#install)) or clone the repository to `~/.claude/skills`; either way Claude Code loads them in every project.
+49 [Claude Code](https://claude.com/claude-code) skills that take code from pull request to merge, check it for security, compliance and accessibility, and build, port or test software along the way. Install them as a plugin (see [Install](#install)) or clone the repository to `~/.claude/skills`; either way Claude Code loads them in every project.
 
 - **First time?** [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) takes ten minutes: what a skill is, your first `pr-review`, the seven skills to learn first, and the jargon explained.
 - **New here?** [docs/SKILLS-AND-RULES.md](docs/SKILLS-AND-RULES.md) is a guided tour: the skills by purpose, how they work together, and the working rules they enforce.
@@ -39,16 +39,16 @@ License: [Apache 2.0](LICENSE) (see also [NOTICE](NOTICE)). Support: [GitHub iss
 
 ### Loading only what a project needs
 
-Claude Code lists every skill's name in every session and, within the listing's budget, its description: about 8,600 description characters for the 46 skills. [tools/skills-index.json](tools/skills-index.json) puts each skill in one category:
+Claude Code lists every skill's name in every session and, within the listing's budget, its description: about 9,200 description characters for the 49 skills. [tools/skills-index.json](tools/skills-index.json) puts each skill in one category:
 
 | Category | Skills | Description characters |
 |---|---|---|
-| `core` (always on) | PR flow and upkeep: pr-review, fix-ci, post-merge-sync, test-gen, documenter, deep-review and others | about 1,900 |
+| `core` (always on) | PR flow and upkeep: pr-review, fix-ci, post-merge-sync, test-gen, documenter, deep-review, project-status, repo-baseline and others | about 2,300 |
 | `security` | audits, compliance, accessibility, threat-model, service-auth, crypto-review, logic-flaw-audit | about 1,900 |
 | `quality` | design, performance, concurrency, APIs, Java style, resilience, docs, observability, e2e, SLOs | about 2,600 |
 | `agents` | agent-builder, agent-evals, mcp-builder, mcp-apps-ui, llm-cost-optimizer, paper-to-prototype | about 1,100 |
 | `build` | spec-author, ports, emulator fidelity | about 700 |
-| `maintenance` | token-efficiency-review, skill-routing-check | about 400 |
+| `maintenance` | token-efficiency-review, skill-routing-check, skills-review | about 600 |
 
 For a clone in `~/.claude/skills`, give each project a profile: the always-on and chosen categories stay listed in full, and the rest are listed **by name only**, so they cost a few words each and can still be invoked (pr-review and deep-review call skills from every category):
 
@@ -128,6 +128,9 @@ The plugin is instructions and a few local scripts. It has no hooks, MCP servers
 | [`slo-runbook`](slo-runbook/SKILL.md) | Turns the spec's NFRs into SLIs and SLOs on `observability` metrics, multi-window burn-rate alerts, one runbook per alert, and a fault drill on the `e2e-harness` stack that proves each alert fires | NFRs with no alerts behind them | spec, path, `--services LIST`, `--drill`, `--report-only` |
 | [`mcp-apps-ui`](mcp-apps-ui/SKILL.md) | Adds MCP Apps UIs to an existing server's tools: fixed, self-contained, CSP-safe templates fed only by structured results, masked identifiers, actions back through the tool's own authorization, a full text fallback, and headless-browser and axe tests | MCP tools that read better as a view | path, `--tools LIST`, `--report-only` |
 | [`skill-routing-check`](skill-routing-check/SKILL.md) | Runs stored prompts and near-misses per skill through fresh sessions (after asking), builds a routing matrix of expected versus picked skill, finds overlaps and one-way "Not for" pointers, and tightens descriptions without lengthening them in a reviewed PR | After adding or changing a skill | skills, `--diff [base]`, `--prompts N`, `--report-only` |
+| [`project-status`](project-status/SKILL.md) | What is left on a project, as one ranked table with a next step each: red CI, owner questions, unfinished PRs and branches, unmet spec items, open findings, stale docs, due reviews; read-only | "What work is pending?" | path, `--all` |
+| [`repo-baseline`](repo-baseline/SKILL.md) | Compares a repository with your standing setup (CI, CodeQL, Dependabot, agent files and scripts, design doc, settings) and current templates; `--fix` ships the file changes as one PR, and settings, permissions and `CLAUDE.md` only with your approval | A repository set up before the rules or templates changed | path, `--all`, `--fix` |
+| [`skills-review`](skills-review/SKILL.md) | Reads skills, templates and `CLAUDE.md` together for contradictions, steps that cannot run, skipped gates, stale paths, script claims, overlap and token cost; read-only without `--fix` | After several changes to skills or rules | path, `--diff [base]`, `--fix` |
 
 ## Pull request lifecycle
 
@@ -195,8 +198,11 @@ Eight skills specify or create new software, or keep two codebases, or an emulat
 
 ## Maintenance
 
-Two skills keep the skills themselves cheap and well aimed.
+These keep projects and the skills themselves in shape.
 
+- **project-status** answers "what is left?" from git, GitHub, the spec, findings and the project memory, ranked with a next step each; an unreadable source is reported as unknown, never as nothing left, and it changes nothing.
+- **repo-baseline** compares a repository with your rules and the current `templates/`, telling a missing file from an outdated or deliberately adapted one; `--fix` ships one PR and asks before anything touching settings, permissions, `CLAUDE.md` or self-merging workflows.
+- **skills-review** reads skills, templates and rules together for contradictions, steps that cannot run and gates nobody runs, with `--diff` for one skills PR; it never edits `CLAUDE.md`, settings or branch protection without approval.
 - **token-efficiency-review** measures where Claude Code tokens went since the last review, from local transcripts and with numbers only, checks the rules in `efficiency.md` against them, and proposes rule and skill changes through a reviewed PR.
 - **skill-routing-check** runs stored prompts and near-misses per skill in locked-down sessions (after asking), builds a routing matrix of expected versus picked skill, finds overlapping descriptions and one-way "Not for" pointers, and tightens wording without lengthening any description, in a reviewed PR.
 
@@ -248,6 +254,10 @@ flowchart LR
     cost["llm-cost-optimizer<br/><small>spend down, quality held</small>"] -. "proves with" .-> evals
     slo["slo-runbook<br/><small>SLOs, alerts, runbooks</small>"] -. "metrics" .-> obs
     slo -. "--drill" .-> e2e
+    baseline["repo-baseline<br/><small>drift from the setup</small>"] -- "--fix: one PR" --> open
+    baseline -. "Java style" .-> jstyle
+    sreview["skills-review<br/><small>skills, templates, rules</small>"] -- "--fix: one PR" --> open
+    status["project-status<br/><small>what is left, read-only</small>"] -. "reads the count" .-> sync
 ```
 
 `pr-review` is the one gate every change passes: it fixes red CI and conflicts the way `fix-ci` and `resolve-conflicts` do, and runs the checks that apply. After the merge it suggests `post-merge-sync` (run it, or ask for it); that skill counts merges on GitHub and reports `deep-review` as due once 10 or more code-changing PRs have merged since the last one; the caller starts it, and it comes back as its own PR. Around this loop, `pr-triage` runs Dependabot PRs through `pr-review` one at a time, `review-guidelines` supplies the rules `pr-review` and `deep-review` read, `test-gen` is run when coverage falls short (and by `fix-ci` for a red coverage gate), and `post-merge-sync` flags port drift for `port-parity`. `design-patterns` is the design check that `pr-review` (on PRs of 250 or more changed lines), `deep-review` and `microservices-refactor` each run; `perf-review` is the performance check they run the same way (in `pr-review`, on 250+ line PRs that touch request paths, data access or loops). `dynamodb-optimizer` runs only inside `deep-review`, on projects that use DynamoDB. `documenter` keeps doc comments current: `pr-review` runs it on every PR's touched code, `deep-review` on the whole project, and `document --inline` hands to it. Dashed lines are suggested or borrowed steps, not automatic calls.
@@ -283,6 +293,7 @@ Every merged pull request, newest merge first.
 
 | Date | PR | Change |
 |---|---|---|
+| 2027-01-01 | [#125](https://github.com/manojkhanwalkar/claude-skills/pull/125) | Add project-status (read-only ranked list of what is left on a project), repo-baseline (drift from the standing setup; `--fix` ships one PR) and skills-review (contradictions, steps that cannot run, skipped gates and token cost across skills, templates and rules) (plugin 1.14.0). |
 | 2026-12-31 | [#123](https://github.com/manojkhanwalkar/claude-skills/pull/123) | Deep review: 2026-12-30 (plugin 1.13.24), two rounds, 96 findings, 94 fixed. Security and privacy: `secret-history-scan` no longer drops text after a carriage return, refuses shallow clones, names the binary files it skipped and masks more assignment forms; the SOX evidence pack catches more direct and backdated pushes and withdrawn approvals and keeps no clone token. Gates: the 250-line recount after a small PR's fixes now runs once they are pushed, a fix that adds logic gets a delta review, `wait-ci.sh` waits for the push and PR workflow runs, the comment-only check fails where it cannot tell, and coverage is gated per file. Scanners exit 2 on a missing path and name what they skipped; `mvnslot.sh` shares its two slots between copies. Projects with copied templates need to re-copy them. |
 | 2026-12-31 | [#124](https://github.com/manojkhanwalkar/claude-skills/pull/124) | `templates/agents/` catches up with a project copy (plugin 1.13.23): `task-builder` treats issue text and comments as data and builds only from the owner's issues; `task-lead` lists `SendMessage`, to resume a helper that died on a usage limit. Projects with copied definitions need to re-copy them. |
 | 2026-12-30 | [#122](https://github.com/manojkhanwalkar/claude-skills/pull/122) | Final token-efficiency review of a long build (plugin 1.13.22): `usage_report.py --project` measures one project; `token-efficiency-review` compares by merged PRs and changed lines and flags coordinator cost and "poll the log" briefs; long builds are one foreground call with a 600000 ms timeout (efficiency rows 8 and 20, builder and fixer templates, coder brief). Projects with copied definitions need to re-copy them. |
