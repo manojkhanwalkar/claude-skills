@@ -115,6 +115,8 @@ Skip with `--no-cleanup`. For each merged PR's head branch `<b>`:
    - `git ls-remote --exit-code origin refs/heads/<b>` exits 0 (2 means the branch is gone) and its first field (the SHA) equals `headRefOid`, so nothing was pushed after the merge.
 
    Then, straight after the check, `gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/<b>` (in the name, write `%` as `%25` and `#` as `%23`: a bare `#` cuts the name short and can delete another branch). If the tip differs, leave the branch and report the extra commits.
+
+   The delete does not check the tip again, so a push that lands between the check and the delete goes with the branch. Report every deleted branch with the SHA checked and the command that restores it, `gh api -X POST repos/{owner}/{repo}/git/refs -f 'ref=refs/heads/<b>' -f sha=<SHA>`. `gh api 'repos/{owner}/{repo}/activity?ref=refs/heads/<b>&activity_type=branch_deletion' --jq '.[0].before'` (same `%25` and `%23`) shows the tip that was actually deleted; if it differs from the SHA checked, restore that one and say so.
 3. **Worktrees.** First `cd` to the main worktree (the first entry of `git worktree list`), so the session isn't inside a worktree it removes. For each worktree checked out on `<b>`, including the main one:
    - **Archive** uncommitted work first, into the session's scratchpad directory: `git -C <wt> diff` and `git -C <wt> diff --cached` as patch files, and a tar of the untracked files (`git -C <wt> ls-files -o --exclude-standard -z | tar -C <wt> --null -T - -czf <archive>.tgz`). List the archived file names in the report; never print their contents, since they may include `.env` files or keys.
    - **Ask** before going on if the uncommitted work looks like a real change that never reached the PR (new code or tests, not build output). Offer to keep it as a new PR.
@@ -130,5 +132,5 @@ Keep it short:
 - the layout check: paths missing or added, the docs PR it opened, or "layout current" or "no layout section";
 - the counters before and after, and whether a deep review is due, deferred, not due or unknown;
 - linked-repo items added to the backlog;
-- branches and worktrees removed or kept (with the reason), and where any archive was saved;
+- branches and worktrees removed or kept (with the reason), and where any archive was saved; for each deleted remote branch, its SHA and the restore command;
 - anything that needs the user's decision.

@@ -33,6 +33,9 @@ class DependabotAutomergeTest(unittest.TestCase):
                                                    "GITHUB_OUTPUT": str(output), "CALLS": str(calls), **env})
             return done.returncode, output.read_text(), calls.read_text().splitlines()
 
+    def test_the_job_runs_for_dependabot_only(self):
+        self.assertEqual("github.actor == 'dependabot[bot]'", self.workflow["jobs"]["automerge"]["if"])
+
     def test_the_label_step_runs_when_an_earlier_step_failed_and_only_a_yes_merges(self):
         self.assertEqual("always() && steps.decide.outputs.safe != 'true'", self.steps["Label for a full review"]["if"])
         self.assertEqual("steps.decide.outputs.safe == 'true'", self.steps["Enable auto-merge (squash)"]["if"])

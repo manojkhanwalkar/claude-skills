@@ -148,6 +148,11 @@ class FastMutateTest(unittest.TestCase):
         self.assertIn("0 of 1 killed", out)
         self.assertEqual(1, result)
 
+    def test_a_pattern_that_occurs_twice_is_rejected(self):
+        result, out = self.run_main(1, "FAIL t() :: x", text="class A { int x = 1; int x = 1; }\n")
+        self.assertIn("m1: BAD-PATTERN (2 matches)", out)
+        self.assertEqual(1, result)
+
     def test_an_empty_mutant_list_is_an_error(self):
         result, out = self.run_main(0, count=0)
         self.assertIn("no mutants", out)

@@ -38,13 +38,18 @@ done
 JAVA = """#!/bin/bash
 echo "java $*" >> "$LOG"
 echo "TESTS 1 FAILED 0"
+exit "${JAVA_EXIT:-0}"
 """
 CP = """#!/bin/bash
 echo "cp $*" >> "$LOG"
 """
 # Another run stores this worktree's baseline just before the old ones are deleted.
-OTHER_RUN = """stored() { case $1 in *'base-$KEY"-*'*) mkdir -p "$BASE" && touch "$BASE/theirs" ;; esac; }
-trap 'stored "$BASH_COMMAND"' DEBUG
+OTHER_RUN = """function [ {
+  builtin [ "$@"
+  local status=$?
+  case "$1 $2 $3" in '! -d '*/base-*) mkdir -p "$3" && touch "$3/theirs" ;; esac
+  return $status
+}
 """
 
 
@@ -247,6 +252,18 @@ echo $PPID $$ $! > '{up}.new' && mv '{up}.new' '{up}'
         self.assertEqual(0, self.run_script("w", "ATest", cwd=self.root).returncode)
         self.assertIn(f"{wt}/src/test/resources", self.java_class_path())
         self.assertIn(f"{wt}/src/main/resources", self.java_class_path())
+
+    def test_the_exit_status_of_the_tests_is_passed_on(self):
+        wt = self.worktree("w")
+        for code in (1, 2):
+            self.env["JAVA_EXIT"] = str(code)
+            self.assertEqual(code, self.run_script(wt, "ATest").returncode)
+
+    def test_edited_classes_come_before_the_baseline_on_the_class_path(self):
+        wt = self.worktree("w")
+        self.assertEqual(0, self.run_script(wt, "ATest").returncode)
+        edited, baseline = self.java_class_path()[:2]
+        self.assertEqual(("out", "base-"), (pathlib.Path(edited).name, pathlib.Path(baseline).name[:5]))
 
     def test_no_test_class_is_a_usage_error(self):
         done = self.run_script(self.worktree("w"))

@@ -97,6 +97,7 @@ With `--apply`, ask the user which numbered actions to carry out (all, a list, o
    - **In a clone:** `git ls-remote --exit-code origin refs/heads/<b>`. Exit 2 means the branch is already gone (often `post-merge-sync` or `--delete-branch` removed it): report it and skip. Any other non-zero exit is an error: skip and report. On exit 0, its first field must equal the recorded SHA.
    - **Without a clone:** re-read the SHA (`gh api repos/<r>/branches/<b> --jq .commit.sha`; a 404 means already gone), and compare it with the recorded one.
    - **Delete** straight after the check, with or without a clone: `gh api -X DELETE repos/<r>/git/refs/heads/<b>` (in the name, write `%` as `%25` and `#` as `%23`: a bare `#` cuts the name short and can delete another branch). If the SHA differs, keep the branch and report it.
+   - The delete does not check the tip again, so a push that lands between the check and the delete goes with the branch. Report every deleted branch with the SHA checked and the command that restores it, `gh api -X POST repos/<r>/git/refs -f 'ref=refs/heads/<b>' -f sha=<SHA>`. `gh api 'repos/<r>/activity?ref=refs/heads/<b>&activity_type=branch_deletion' --jq '.[0].before'` (same `%25` and `%23`) shows the tip that was actually deleted; if it differs from the SHA checked, restore that one and say so.
    - **"Needs a decision" branches** are deleted only after a per-branch confirmation, and only from a clone, with their extra commits saved first: `git format-patch origin/<default>..origin/<b> -o <scratchpad>/<b>-unmerged/`. Without a clone, list them and skip.
 6. **Worktrees and local branches**, in local clones only (a cleanup agent, if one is used, starts with `model: haiku` at low effort: `efficiency.md` row 9). First `cd` to the main worktree (the first entry of `git worktree list`). Skip and report every locked worktree. For each other candidate `<wt>`:
    - **Archive** uncommitted work into the session's scratchpad: `git -C <wt> diff` and `git -C <wt> diff --cached` as patch files, and the untracked files with `git -C <wt> ls-files -o --exclude-standard -z | tar -C <wt> --null -T - -czf <archive>.tgz`. List the archived file names; never print their contents (they may include `.env` files or keys).
@@ -107,7 +108,7 @@ With `--apply`, ask the user which numbered actions to carry out (all, a list, o
 
 ## Final report
 
-- Per repository: the ranked table, then what was done (merged via `pr-review` with SHAs, closed, deleted, archived) and what was skipped and why.
+- Per repository: the ranked table, then what was done (merged via `pr-review` with SHAs, closed, deleted with each remote branch's SHA and restore command, archived) and what was skipped and why.
 - Default-branch CI and security alert status.
 - Close candidates and branches that need the user's decision.
 - Where archives were saved, and the locked worktrees that were skipped.
