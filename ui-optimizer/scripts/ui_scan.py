@@ -19,12 +19,20 @@ Kinds:
                      namespace, @mui/icons-material, antd) instead of the parts used
 
 Bound attributes count as the attribute (:width, v-bind:width, [width], [attr.width]).
-Test files (*.test.*, *.spec.*, test, tests, __tests__, __mocks__ folders) are skipped.
+Test files (*.test.*, *.spec.*, test, tests, __tests__, __mocks__ folders) are skipped. A tag longer
+than 4,096 characters, not counting base64 data in it, is not read, nor is one with an unpaired quote or
+brace; both are reported like a file that could not be scanned.
 
 Usage:
   ui_scan.py [PATH ...]            (default .)
   ui_scan.py --files-from -        paths from stdin, e.g. git diff --name-only
   ui_scan.py --json ...
+
+Exit status 2 when a path given on the command line doesn't exist, else 0. What could not be scanned
+(missing, over 2 MB, binary or UTF-16, unreadable, or a file named on the command line that this scanner
+leaves out) is reported on stderr: up to 50 names, then the count per reason. A folder walk or a
+--files-from list leaves out other file types and test files without a word, and a walk the folders in
+SKIP_DIRS (dependencies, build output).
 
 Standard library only. Reads files as data; never executes or imports them.
 """
@@ -32,6 +40,8 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import codecs
+import collections
 import json
 import os
 import re
@@ -41,29 +51,39 @@ import sys
 from typing import Iterator, NamedTuple
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_NAMED = 50  # paths named on stderr; the rest are only counted
 HEADER_BYTES = 256 * 1024
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "target", "build", "dist", "out", ".gradle", ".idea",
-    ".venv", "venv", "__pycache__", ".next", ".nuxt", ".svelte-kit", ".output", "coverage", "htmlcov",
-    "vendor", "storybook-static", ".lighthouseci",
+    ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", ".tox", ".next", ".nuxt", ".svelte-kit",
+    ".output", "coverage", "htmlcov", "vendor", "storybook-static", ".lighthouseci",
 }
 TEST_DIRS = {"test", "tests", "__tests__", "__mocks__"}
 TEST_FILE = re.compile(r"\.(?:test|spec)\.[a-z]+$", re.IGNORECASE)
 RASTER = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif")
 MARKUP = (".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".jsp", ".ftl", ".erb", ".hbs",
           ".mustache", ".twig", ".jinja", ".j2", ".cshtml", ".razor", ".php")
-SCRIPT = (".js", ".mjs", ".ts", ".jsx", ".tsx", ".vue", ".svelte")
+SCRIPT = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".vue", ".svelte")
 STYLE = (".css", ".scss", ".sass", ".less")
 
-TAG = re.compile(r"""<(img|iframe|script)\b((?:"[^"]*"|'[^']*'|\{[^}]*\}|[^>"'{])*)>""", re.IGNORECASE | re.DOTALL)
+TAG_OPEN = re.compile(r"<(img|iframe|script)\b", re.IGNORECASE)
+TAG_REST = re.compile(r"""((?:"[^"]*"|'[^']*'|\{[^}]*\}|[^>"'{])*)>""")
+MAX_TAG_CHARS = 4096  # without a bound, many unclosed tags take quadratic time
+LONG_TAG = "tag longer than 4,096 characters"
+UNREAD_TAG = "tag could not be read"  # it has a ">" in reach, so a quote or brace in it isn't closed there
+# An embedded image can be far longer than a tag may be. It is cut out before tags are read; it holds no
+# line break, so line numbers stay right.
+EMBEDDED = re.compile(r";base64,[A-Za-z0-9+/=%]+")
 COMPONENT_FILES = (".jsx", ".tsx", ".vue", ".svelte", ".astro")
 ATTR = re.compile(r"""(?:^|\s)(?:v-bind:|v-on:|:|@|#|\*|\(|\[\(?(?:attr\.)?)?([a-zA-Z_][\w.-]*)\)?\]?\s*(?:=\s*("[^"]*"|'[^']*'|\{[^}]*\}|[^\s>]+))?""")
-CSS_IMPORT = re.compile(r"^\s*@import\s", re.MULTILINE)
+# Not \s at the start: it would also take the blank lines above, and the lead would name the first of them.
+CSS_IMPORT = re.compile(r"^[ \t]*@import\s", re.MULTILINE)
 # Sass and Less inline @import at build time; only url(), .css and remote targets stay runtime requests.
-PRE_IMPORT = re.compile(r"""^\s*@import\s+(?:url\(|["'][^"']*\.css["']|["']https?:)""", re.MULTILINE)
-FONT_FACE = re.compile(r"@font-face\s*\{([^}]*)\}", re.IGNORECASE)
+PRE_IMPORT = re.compile(r"""^[ \t]*@import\s+(?:url\(|["'][^"']*\.css["']|["']https?:)""", re.MULTILINE)
+# Stops at the next @font-face: without that, many unclosed rules take quadratic time.
+FONT_FACE = re.compile(r"@font-face\s*\{((?:(?!@font-face)[^}])*)\}", re.IGNORECASE)
 WHOLE_LIB = re.compile(
-    r"""^\s*import\s+(?:\*\s+as\s+\w+|\w+)\s+from\s+['"](lodash|moment|rxjs|date-fns|@mui/icons-material|antd)['"]"""
+    r"""^[ \t]*import\s+(?:\*\s+as\s+\w+|\w+)\s+from\s+['"](lodash|moment|rxjs|date-fns|@mui/icons-material|antd)['"]"""
     r"""|require\(\s*['"](lodash|moment)['"]\s*\)""", re.MULTILINE)
 
 
@@ -75,9 +95,16 @@ class Hit(NamedTuple):
     detail: str
 
 
-def is_test(path: str) -> bool:
-    parts = path.replace("\\", "/").split("/")
-    return bool(TEST_FILE.search(parts[-1])) or any(p in TEST_DIRS for p in parts[:-1])
+def is_test_path(path: str) -> bool:
+    """A test file, or a relative path (as git lists it) inside a test folder.
+
+    Folders of an absolute path, or of one that starts with "..", aren't checked, so a checkout under
+    /home/me/test/ is still scanned; the directory walk leaves out test folders below the scan root.
+    """
+    parts = re.split(r"[\\/]", os.path.normpath(path))
+    if TEST_FILE.search(parts[-1]):
+        return True
+    return not os.path.isabs(path) and parts[0] != ".." and any(p in TEST_DIRS for p in parts[:-1])
 
 
 def attrs(text: str) -> dict:
@@ -96,15 +123,27 @@ def liner(text: str):
     return lambda pos: bisect.bisect_left(newlines, pos) + 1
 
 
-def scan_markup(path: str, text: str) -> list[Hit]:
-    """Leads from <img>, <iframe> and <script> tags; capitalised framework components are skipped in component files."""
+def scan_markup(path: str, text: str, skipped: list | None = None) -> list[Hit]:
+    """Leads from <img>, <iframe> and <script> tags; capitalised framework components are skipped in component
+    files. A tag longer than MAX_TAG_CHARS, embedded images not counted, or one that can't be read goes
+    to `skipped`."""
     hits = []
+    text = EMBEDDED.sub(";base64,", text)
     components = path.lower().endswith(COMPONENT_FILES)
     line_at = liner(text)
-    for m in TAG.finditer(text):
+    pos = 0
+    while (m := TAG_OPEN.search(text, pos)):
+        limit = m.end() + MAX_TAG_CHARS
+        closed = text.find(">", m.end(), limit) >= 0
+        rest = TAG_REST.match(text, m.end(), limit) if closed else None
+        pos = rest.end() if rest else m.end()
         if components and m.group(1)[0].isupper():
             continue  # a framework component such as next/script <Script> or <Img>, not the HTML tag
-        name, a = m.group(1).lower(), attrs(m.group(2))
+        if not rest:
+            if skipped is not None and (closed or limit < len(text)):  # else the file ends before the tag does
+                skipped.append((f"{path}:{line_at(m.start())}", UNREAD_TAG if closed else LONG_TAG))
+            continue
+        name, a = m.group(1).lower(), attrs(rest.group(1))
         line = line_at(m.start())
         if name == "img":
             if "width" not in a or "height" not in a:
@@ -138,12 +177,12 @@ def scan_script(path: str, text: str) -> list[Hit]:
             for m in WHOLE_LIB.finditer(text)]
 
 
-def scan_text(path: str, text: str) -> list[Hit]:
+def scan_text(path: str, text: str, skipped: list | None = None) -> list[Hit]:
     """Leads for one text file, from the checks for its suffix (markup, style and script)."""
     lower = path.lower()
     hits: list[Hit] = []
     if lower.endswith(MARKUP):
-        hits += scan_markup(path, text)
+        hits += scan_markup(path, text, skipped)
     if lower.endswith(STYLE):
         hits += scan_style(path, text)
     if lower.endswith((".html", ".htm", ".vue", ".svelte", ".astro")):
@@ -212,47 +251,128 @@ def scan_image(path: str, size: int, head: bytes, max_kib: int, max_svg_kib: int
     return hits
 
 
-def walk(paths: list[str]) -> Iterator[str]:
+def walk(paths: list[str], skipped: list) -> Iterator[str]:
+    """Each file once, even when roots overlap. Test files and folders are left out, but only below a root:
+    the folders above it don't make it a test folder."""
+    seen: set[str] = set()
     for root in paths:
-        if os.path.isfile(root):
+        for path in walk_root(root, skipped):
+            key = os.path.normcase(os.path.abspath(path))
+            if key not in seen:
+                seen.add(key)
+                yield path
+
+
+def walk_root(root: str, skipped: list) -> Iterator[str]:
+    if os.path.isfile(root):
+        if not is_test_path(root):
             yield root
-            continue
-        for d, dirs, files in os.walk(root):
-            dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS)
-            for f in sorted(files):
+        return
+    for d, dirs, files in os.walk(root, onerror=lambda e: skipped.append((e.filename, "unreadable folder"))):
+        dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and x not in TEST_DIRS)
+        for f in sorted(files):
+            if not TEST_FILE.search(f):
                 yield os.path.join(d, f)
 
 
-def scan_paths(paths: list[str], max_kib: int = 200, max_svg_kib: int = 50, max_px: int = 2560) -> list[Hit]:
+def read_text(path: str) -> tuple[str | None, str]:
+    """A file's text, or None and the reason why the file can't be scanned."""
+    try:
+        st = os.lstat(path)
+        # Regular files only: no symlinks, FIFOs or devices (a FIFO would block forever).
+        if not stat.S_ISREG(st.st_mode):
+            return None, "not a regular file"
+        with open(path, "rb") as fh:
+            data = fh.read(MAX_FILE_BYTES + 1)
+    except OSError as error:
+        return None, f"unreadable ({error.strerror})"
+    if len(data) > MAX_FILE_BYTES:
+        return None, f"larger than {MAX_FILE_BYTES // 1024 // 1024} MB"
+    if b"\0" in data[:8192] or data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return None, "binary or UTF-16"
+    return data.decode("utf-8", errors="replace"), ""
+
+
+def left_out(path: str) -> str:
+    """Why this scanner doesn't read a file, going by its name: "" when it does."""
+    if not path.lower().endswith(RASTER + (".svg",) + MARKUP + SCRIPT + STYLE):
+        return "file type not read"
+    return "test file" if is_test_path(path) else ""
+
+
+def scan_paths(paths: list[str], max_kib: int = 200, max_svg_kib: int = 50, max_px: int = 2560,
+               skipped: list | None = None) -> list[Hit]:
     """Scan files and directory trees, skipping tests, vendor and build output and anything not a regular
     file: symlinked files and directories inside a tree too, so a link there can't make the scan read
-    (and print from) a file outside it. A root you name is scanned as given, even when it is a link."""
+    (and print from) a file outside it. A directory you name is scanned as given, even when it is a link.
+    An image or UI file that can't be read goes to `skipped` with the reason."""
     hits: list[Hit] = []
-    for path in walk(paths):
+    skipped = [] if skipped is None else skipped
+    for path in walk(paths, skipped):
         rel = os.path.relpath(path)
-        if is_test(rel):
-            continue
-        try:
-            st = os.lstat(path)
-        except OSError:
-            continue
-        if not stat.S_ISREG(st.st_mode):
-            continue
         lower = rel.lower()
-        try:  # an unreadable file is skipped, as a vanished one is, rather than ending the whole scan
-            if lower.endswith(RASTER + (".svg",)):
+        if lower.endswith(RASTER + (".svg",)):
+            try:
+                st = os.lstat(path)
+                if not stat.S_ISREG(st.st_mode):
+                    skipped.append((rel, "not a regular file"))
+                    continue
                 with open(path, "rb") as fh:
                     hits += scan_image(rel, st.st_size, fh.read(HEADER_BYTES), max_kib, max_svg_kib, max_px)
-            elif lower.endswith(MARKUP + SCRIPT + STYLE) and st.st_size <= MAX_FILE_BYTES:
-                with open(path, encoding="utf-8", errors="replace") as fh:
-                    hits += scan_text(rel, fh.read())
-        except OSError:
-            continue
+            except OSError as error:  # skipped rather than ending the whole scan
+                skipped.append((rel, f"unreadable ({error.strerror})"))
+        elif lower.endswith(MARKUP + SCRIPT + STYLE):
+            text, reason = read_text(path)
+            if text is None:
+                skipped.append((rel, reason))
+            else:
+                hits += scan_text(rel, text, skipped)
     return hits
 
 
+def read_list(name: str) -> list[str]:
+    """The paths in a --files-from list ('-' for stdin), one per line. git prints a path with special
+    or non-ASCII characters in quotes ("caf\\303\\251.html"); that form is decoded."""
+    paths = []
+    with (sys.stdin if name == "-" else open(name, encoding="utf-8", errors="surrogateescape")) as src:
+        for line in src:
+            path = line.strip()
+            if len(path) > 1 and path[0] == path[-1] == '"':
+                path = os.fsdecode(codecs.escape_decode(path[1:-1].encode("utf-8", "surrogateescape"))[0])
+            if path:
+                paths.append(path)
+    return paths
+
+
+def find_roots(named: list[str], listed: list[str], skipped: list) -> tuple[list[str], int]:
+    """(paths that exist, exit status). A path named on the command line must exist (status 2 when not);
+    a missing one in a list is a file the diff deleted, which is only noted. A file named on the command
+    line that this scanner leaves out is noted too; a list, such as a diff, holds many of those."""
+    for path, reason in [(p, "not found") for p in named] + [(p, "not found (deleted?)") for p in listed]:
+        if not os.path.exists(path):
+            skipped.append((path, reason))
+    for path in named:
+        if os.path.isfile(path) and (reason := left_out(path)):
+            skipped.append((path, reason))
+    return [p for p in named + listed if os.path.exists(p)], 0 if all(map(os.path.exists, named)) else 2
+
+
+def report_skipped(skipped: list) -> None:
+    """Say on stderr what was not scanned, so a clean result isn't read as covering it: up to MAX_NAMED names,
+    those with the rarest reason first, then the count per reason."""
+    counts = collections.Counter(reason for _, reason in skipped)
+    for path, reason in sorted(skipped, key=lambda item: counts[item[1]])[:MAX_NAMED]:
+        print(f"# not scanned: {path}: {reason}", file=sys.stderr)
+    if len(skipped) > MAX_NAMED:
+        print(f"# and {len(skipped) - MAX_NAMED} more, not named here", file=sys.stderr)
+    if skipped:
+        print(f"# {len(skipped)} path(s) not scanned: "
+              + ", ".join(f"{n} {reason}" for reason, n in counts.most_common()), file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point: print leads as text with a per-kind summary, or as JSON; always exits 0."""
+    """CLI entry point: print leads as text with a per-kind summary, or as JSON, and name the paths
+    not scanned on stderr. Returns 0, or 2 when a path given on the command line doesn't exist."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("paths", nargs="*")
     p.add_argument("--files-from", help="read paths from this file, '-' for stdin")
@@ -261,16 +381,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-svg-kib", type=int, default=50)
     p.add_argument("--max-px", type=int, default=2560)
     args = p.parse_args(argv)
-    paths = list(args.paths)
-    if args.files_from:
-        stream = sys.stdin if args.files_from == "-" else open(args.files_from, encoding="utf-8")
-        with stream:
-            paths += [line.strip() for line in stream if line.strip()]
-        paths = [x for x in paths if os.path.exists(x)]
-        if not paths:
-            print("ui_scan: no existing files to scan")
-            return 0
-    hits = scan_paths(paths or ["."], args.max_kib, args.max_svg_kib, args.max_px)
+    # File names need not be valid UTF-8: read them as they are, and never fail to print one.
+    for stream, errors in ((sys.stdin, "surrogateescape"), (sys.stdout, "backslashreplace")):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors=errors)
+    skipped: list[tuple[str, str]] = []
+    # An empty --files-from list (a diff with no files) scans nothing, not the whole tree.
+    named = args.paths or ([] if args.files_from else ["."])
+    paths, status = find_roots(named, read_list(args.files_from) if args.files_from else [], skipped)
+    if not paths:
+        report_skipped(skipped)
+        print("ui_scan: no existing files to scan")
+        return status
+    hits = scan_paths(paths, args.max_kib, args.max_svg_kib, args.max_px, skipped)
+    report_skipped(skipped)
     if args.json:
         print(json.dumps([h._asdict() for h in hits], indent=2))
     else:
@@ -280,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
         for h in hits:
             counts[h.kind] = counts.get(h.kind, 0) + 1
         print("ui_scan: " + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "no leads"))
-    return 0
+    return status
 
 
 if __name__ == "__main__":

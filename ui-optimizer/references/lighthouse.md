@@ -7,7 +7,9 @@ Lighthouse 13 (October 2025) needs Node 22.19 or later. It kept the scoring but 
 Ask before the first `npx` (it downloads Lighthouse) unless the project already depends on it.
 
 ```bash
-npm run build && npm run preview -- --port 4173 &            # the project's own prod build and server
+npm run build || exit 1                                      # the project's own prod build and server
+npm run preview -- --port 4173 &
+for i in $(seq 60); do curl -sf http://localhost:4173/ >/dev/null && break; sleep 1; done
 npx lighthouse@13 http://localhost:4173/ \
   --output=json --output=html --output-path=./.lighthouseci/home-mobile \
   --chrome-flags="--headless=new" --quiet                    # mobile preset, throttled (default)
@@ -86,7 +88,7 @@ Ask before adding it: it is a new dev dependency and a new workflow.
 ```
 
 - A server-rendered app uses `"startServerCommand": "npm run start"` and full URLs instead of `staticDistDir`.
-- Set each limit just under today's median so the build passes now, then tighten as fixes land; a budget that fails on day one gets switched off.
+- Set each limit so the build passes now: just under today's median for scores (`minScore`), just above it for time, shift and size limits (`maxNumericValue`). Then tighten as fixes land; a budget that fails on day one gets switched off.
 - `aggregationMethod` defaults to `optimistic` (the best of the runs), which would let a regression in the median pass; the template sets `median-run` on every assertion so budgets are checked against the median run, as in Phase 2.
 - `upload.target: "temporary-public-storage"` publishes reports to a public URL: only with the user's approval.
 - Add `.lighthouseci/` to `.gitignore`.
@@ -114,7 +116,7 @@ jobs:
       - run: npx --yes @lhci/cli@<version> autorun
       - if: always()
         uses: actions/upload-artifact@<sha> # vX
-        with: { name: lighthouse-reports, path: .lighthouseci, retention-days: 14 }
+        with: { name: lighthouse-reports, path: .lighthouseci, include-hidden-files: true, retention-days: 14 }
 ```
 
 Add `Lighthouse` to the repo's `artifact-cleanup.yml` `workflows:` list when that file exists, and propose it as a required check only after it has been green for a few runs.

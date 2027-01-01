@@ -6,7 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ui_scan as u  # noqa: E402
@@ -62,6 +62,55 @@ class MarkupTest(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 8)
         self.assertEqual((len(hits), hits[0].line, hits[-1].line), (50_000, 1, 50_000))
 
+    def test_unclosed_tags_are_linear(self):
+        # Compare growth in CPU time (a busy machine changes wall-clock time): 4x the input is about 4x the
+        # time when linear, 16x when quadratic.
+        import time
+
+        def cost(unit, n):
+            best = float("inf")
+            for _ in range(3):
+                start = time.process_time()
+                u.scan_markup("a.html", unit * n)
+                best = min(best, time.process_time() - start)
+            return best
+
+        for unit in ("<img ", '<img ">" ', "<img ;base64,"):
+            with self.subTest(unit=unit):
+                self.assertLess(cost(unit, 4_000), 8 * cost(unit, 1_000) + 0.02)
+
+    def test_an_embedded_image_does_not_hide_its_tag(self):
+        data = "data:image/png;base64," + "iVBORw0KGgo/+" * 2000 + "=="
+        for path, tag in (("a.html", f'<img src="{data}">'), ("a.html", f"<img src='{data}' alt='>'>"),
+                          ("a.html", f"<img src={data} alt=x>"), ("c.tsx", f"<img src={{`{data}`}} />"),
+                          ("a.html", f'<img style="background:url({data})" src=a.png>')):
+            with self.subTest(tag=tag.replace(data, "…")):
+                skipped = []
+                hits = u.scan_text(path, f"<p>\n{tag}\n<img src=b.png loading=lazy>", skipped)
+                self.assertEqual([(h.line, h.kind) for h in hits],
+                                 [(2, "img-no-size"), (2, "img-loading-unset"), (3, "img-no-size")])
+                self.assertEqual(skipped, [])
+        sized = f'<img src="{data}" width=1 height=1 loading=lazy>'  # what follows the image is still read
+        self.assertEqual(kinds(sized), [])
+
+    def test_a_long_component_is_not_an_unread_tag(self):
+        skipped = []
+        u.scan_text("c.tsx", '<Script x="' + "x" * 5000 + '" />\n<img x="' + "x" * 5000 + '" />', skipped)
+        self.assertEqual([path for path, _ in skipped], ["c.tsx:2"])
+
+    def test_a_tag_with_an_unpaired_quote_or_brace_is_named_for_what_it_is(self):
+        # In a short file and in one that goes on past the limit: neither tag is too long.
+        for tag in ("<img alt=it's src=a.png>", "<img width={w src=a.png>"):
+            for after in ("", "<p>text</p>\n" * 500):
+                with self.subTest(tag=tag, after=bool(after)):
+                    skipped = []
+                    self.assertEqual(u.scan_text("a.tsx", f"<p>\n{tag}\n{after}", skipped), [])
+                    self.assertEqual(skipped, [("a.tsx:2", "tag could not be read")])
+
+    def test_a_tag_inside_an_attribute_is_not_a_tag(self):
+        self.assertEqual(kinds('<iframe loading="lazy" srcdoc="<img src=a>"></iframe><img src=a loading=lazy>'),
+                         ["img-no-size"])
+
     def test_markup_not_scanned_in_plain_scripts(self):
         self.assertEqual(kinds('const s = "<img src=a>";', "a.js"), [])
 
@@ -72,6 +121,22 @@ class StyleAndScriptTest(unittest.TestCase):
               '@font-face { font-family: B; font-display: swap; }'
         self.assertEqual(kinds(css, "s.css"), ["css-import", "font-display"])
 
+    def test_unclosed_font_faces_are_linear(self):
+        # CPU time for 4x the input: about 4x when linear, 16x when quadratic.
+        import time
+
+        def cost(n):
+            best = float("inf")
+            for _ in range(3):
+                start = time.process_time()
+                u.scan_text("a.css", "@font-face {" * n)
+                best = min(best, time.process_time() - start)
+            return best
+
+        self.assertLess(cost(4_000), 8 * cost(1_000) + 0.02)
+        css = "@font-face { font-family: A;\n@font-face { font-family: B; }"  # the closed one is still read
+        self.assertEqual([(h.line, h.kind) for h in u.scan_text("a.css", css)], [(2, "font-display")])
+
     def test_preprocessor_imports_are_build_time(self):
         scss = '@import "variables";\n@import url("https://fonts.example/a.css");\n@import "vendor/reset.css";\n@use "x";'
         self.assertEqual([h.line for h in u.scan_text("s.scss", scss)], [2, 3])
@@ -80,6 +145,12 @@ class StyleAndScriptTest(unittest.TestCase):
     def test_inline_style_in_html_only_checks_fonts(self):
         html = '<style>@import "x.css"; @font-face { font-family: A; }</style>'
         self.assertEqual(kinds(html, "i.html"), ["font-display"])
+
+    def test_a_lead_names_the_import_line_not_the_blank_lines_above(self):
+        for path, line in (("a.css", '@import "x.css";'), ("a.scss", '@import "x.css";'),
+                           ("a.mts", "import _ from 'lodash';")):
+            with self.subTest(path=path):
+                self.assertEqual([h.line for h in u.scan_text(path, "/* c */\n\n\n\n  " + line + "\n")], [5])
 
     def test_whole_library_imports(self):
         js = ("import _ from 'lodash';\nimport * as fns from \"date-fns\";\nimport { map } from 'lodash-es';\n"
@@ -151,26 +222,65 @@ class PathsAndCliTest(unittest.TestCase):
     @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root POSIX user")
     def test_unreadable_file_is_skipped_not_fatal(self):
         os.chmod("src/hero.png", 0)
-        self.addCleanup(os.chmod, "src/hero.png", 0o644)
+        self.addCleanup(os.chmod, "src/hero.png", 0o600)
         got = [(h.path, h.kind) for h in u.scan_paths(["src"])]
         self.assertIn((os.path.join("src", "index.html"), "script-blocking"), got)
         self.assertFalse(any("hero" in p for p, _ in got))
+
+    def test_only_folders_below_the_root_make_a_test(self):
+        app = os.path.join(self.tmp.name, "test", "app")
+        for folder in ("tests", "sub"):
+            os.makedirs(os.path.join(app, folder))
+            with open(os.path.join(app, folder, "x.html"), "w") as f:
+                f.write('<script src="/a.js"></script>')
+        os.chdir("src")
+        for root in (app, os.path.join("..", "test", "app")):
+            hits = u.scan_paths([root, os.path.join(root, "sub", "x.html")])  # overlapping: one lead
+            self.assertEqual([h.path for h in hits], [os.path.join("..", "test", "app", "sub", "x.html")], root)
+            self.assertEqual(len(u.scan_paths([os.path.join(root, "sub", "x.html")])), 1)  # a file on its own
+        os.chdir("..")
+        self.assertEqual(u.scan_paths(["src/__tests__/a.html", "test/app/sub/x.html"]), [])  # as git lists them
+
+    def test_what_cannot_be_read_is_named(self):
+        with open("src/big.css", "w") as f:
+            f.write("x" * (u.MAX_FILE_BYTES + 1))
+        with open("src/wide.html", "w", encoding="utf-16") as f:
+            f.write("<script src=/a.js></script>")
+        os.symlink("hero.png", "src/link.png")
+        code, _, err = self.run_all(["src"])
+        self.assertEqual(code, 0)
+        for text in ("big.css: larger than 2 MB", "wide.html: binary or UTF-16", "link.png: not a regular file",
+                     "# 3 path(s) not scanned"):
+            self.assertIn(text, err)
+
+    def test_a_missing_path_is_an_error_when_named_and_a_note_when_listed(self):
+        code, out, err = self.run_all(["src/index.html", "nope"])
+        self.assertEqual(code, 2)
+        self.assertIn("script-blocking", out)
+        self.assertIn("nope: not found\n", err)
+        self.assertEqual(self.run_all(["nope"])[0], 2)
+        code, _, err = self.run_all(["--files-from", "-"], stdin="gone.html\nsrc/index.html\n")
+        self.assertEqual(code, 0)
+        self.assertIn("gone.html: not found (deleted?)", err)
 
     def test_single_file_and_missing_file(self):
         self.assertEqual([h.kind for h in u.scan_paths(["src/index.html"])], ["script-blocking"])
         self.assertEqual(u.scan_paths(["does-not-exist.html"]), [])
 
     def run_main(self, argv, stdin=None):
-        out = io.StringIO()
+        return self.run_all(argv, stdin)[:2]
+
+    def run_all(self, argv, stdin=None):
+        out, err = io.StringIO(), io.StringIO()
         old = sys.stdin
         if stdin is not None:
             sys.stdin = io.StringIO(stdin)
         try:
-            with redirect_stdout(out):
+            with redirect_stdout(out), redirect_stderr(err):
                 code = u.main(argv)
         finally:
             sys.stdin = old
-        return code, out.getvalue()
+        return code, out.getvalue(), err.getvalue()
 
     def test_cli_text_json_and_files_from(self):
         code, out = self.run_main(["src"])
