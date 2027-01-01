@@ -324,7 +324,8 @@ class ValidateSkillsTest(unittest.TestCase):
         self.repo.skill("leaky", GOOD.format(name="leaky") + "Ported SecretProj to SecretProjPy.\n")
         self.repo.readme("leaky")
         self.write("templates/a.yml", ".github/workflows/c.yml", "notes.md", "security/audit.md")
-        self.write(".venv/d.md", "leaky/e.png", "leaky/__pycache__/f.txt")
+        self.write(".venv/d.md", "leaky/__pycache__/f.txt")
+        (self.repo.root / "leaky" / "e.png").write_bytes(b"\x89PNG\0 secretproj")
         with patch.object(v, "PRIVATE_NAMES", self.SECRET):
             problems = self.problems()
         self.assertEqual(sorted([
@@ -334,6 +335,19 @@ class ValidateSkillsTest(unittest.TestCase):
             "security/audit.md: private project name in secretproj" + self.SUFFIX,
             "templates/a.yml: private project name in secretproj" + self.SUFFIX,
         ]), sorted(problems))
+
+    def test_private_names_are_found_whatever_the_suffix_and_in_file_names(self):
+        self.repo.skill("clean")
+        self.repo.readme("clean")
+        self.write("templates/Run.java", "NOTICE", ".github/CODEOWNERS", "clean/logo.svg")
+        (self.repo.root / "docs").mkdir()
+        (self.repo.root / "docs" / "secret-proj-notes.md").write_text("nothing here", encoding="utf-8")
+        with patch.object(v, "PRIVATE_NAMES", self.SECRET):
+            self.assertEqual(
+                [f"{name}: private project name in {word}{self.SUFFIX}" for name, word in (
+                    (".github/CODEOWNERS", "secretproj"), ("NOTICE", "secretproj"), ("clean/logo.svg", "secretproj"),
+                    ("docs/secret-proj-notes.md", "secret-proj-notes.md"), ("templates/Run.java", "secretproj"))],
+                self.problems())
 
     def test_in_a_git_checkout_only_tracked_files_are_scanned(self):
         self.repo.skill("clean")

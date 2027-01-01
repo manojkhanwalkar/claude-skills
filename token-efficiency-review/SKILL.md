@@ -51,7 +51,7 @@ Read `efficiency.md` (`${CLAUDE_SKILL_DIR}/../efficiency.md`), the conventions i
 | Bash results dominate; the largest results are builds or test runs | E1 (targeted tests), and trimming output (E11) |
 | Read, docs or web results dominate | E11 (read by range, outline or delta) |
 | A large result repeated many times (Times column) | E11 (load a long reference once per session) |
-| Many rate-limit errors | Too many background agents at once: E13's one agent per task still holds, but start fewer at a time |
+| Many rate-limit errors | Too many background agents at once: E14 (at most about 3 background agents) |
 | A skill appears often and its runs are costly | That skill's own steps: where does it read or run more than it needs? |
 | Skill listing over its budget, or descriptions over the target | Shorter descriptions: what the skill does, when to use it, when not, and its args, with detail moved to the body. For what each skill costs in context, the user can run the built-in `/skill-doctor` in an interactive session |
 

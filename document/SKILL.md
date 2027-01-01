@@ -34,7 +34,7 @@ This skill owns **external docs**: the pages in `<out>/`, `OVERVIEW.md` and the 
    - leave the other pages as they are.
 
    A page without the marker, or with a marker naming a different file, was written by hand: never overwrite or delete it; list it in the report. If the recorded commit is missing or not in history (rebased away), rebuild the whole scope as with `--full`.
-7. **Read before writing.** Read every file you will write a page for in full before writing it; never document a file you have not read. To keep context small on a large codebase (more than about 40 files to write, or several modules), give each module to its own subagent with a scoped brief (`model: sonnet`; this is mechanical work): its file list, the page format below, the rules, and the marker commit. Each subagent writes its pages and returns only one line per file: path, one-line purpose, and the files it uses. Build the OVERVIEW from those lines and the module entry points, not by re-reading every file. Run at most four at a time.
+7. **Read before writing.** Read every file you will write a page for in full before writing it; never document a file you have not read. To keep context small on a large codebase (more than about 40 files to write, or several modules), give each module to its own subagent with a scoped brief (`model: sonnet`; this is mechanical work): its file list, the page format below, the rules, and the marker commit. Each subagent writes its pages and returns only one line per file: path, one-line purpose, and the files it uses. Build the OVERVIEW from those lines and the module entry points, not by re-reading every file. Run at most three at a time.
 
 ## Phase 2 — Per-file documentation
 

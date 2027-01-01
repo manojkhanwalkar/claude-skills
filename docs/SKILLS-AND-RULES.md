@@ -25,7 +25,7 @@ The skills exist to make a few habits automatic, whoever (or whatever) writes th
 
 ## Install
 
-The repository is a Claude Code plugin marketplace, `manoj-claude-skills`, with one plugin, `manoj-skills`, that holds every skill. From your shell:
+The repository is a Claude Code plugin marketplace, `manoj-claude-skills`, with one plugin, `manoj-skills`, that holds every skill, and six category plugins. From your shell:
 
 ```bash
 claude plugin marketplace add manojkhanwalkar/claude-skills
@@ -190,7 +190,7 @@ Dashed arrows are borrowed or suggested steps, not automatic calls.
 
 **One gate, one loop.** Every change, whoever opened it, passes through `pr-review`. On larger PRs it starts with `pr-walkthrough`; on every code PR it brings doc comments on the touched code up to date with `documenter`, runs `design-patterns`, `perf-review` (on hot paths), `concurrency-audit` (on concurrent code) and `api-audit` (on the API surface) for large diffs, and runs `security-review` plus whichever specialised checks the diff triggers, all in one independent pass. Red CI and conflicts are handled the way `fix-ci` and `resolve-conflicts` do it, and `test-gen` fills a coverage gap.
 
-**After the merge,** `post-merge-sync` updates docs, cleans up and counts code-changing merges. Every 10 of them it starts `deep-review`, which runs `concurrency-audit`, `perf-review`, `ui-optimizer` (when the project serves a web UI), `api-audit` (when the project serves HTTP APIs), `java-modernizer` (on Java code), `design-patterns`, `dynamodb-optimizer` (when the project uses DynamoDB) and `documenter` over the whole codebase, each in its own commit, and comes back as a PR through the same gate.
+**After the merge,** `post-merge-sync` updates docs, cleans up and counts code-changing merges. Every 10 of them it reports that a `deep-review` is due; that review runs `concurrency-audit`, `perf-review`, `ui-optimizer` (when the project serves a web UI), `api-audit` (when the project serves HTTP APIs), `java-modernizer` (on Java code), `design-patterns`, `dynamodb-optimizer` (when the project uses DynamoDB) and `documenter` over the whole codebase, each in its own commit, and comes back as a PR through the same gate.
 
 **Around the loop,** `pr-triage` feeds waiting PRs (Dependabot's especially) into `pr-review` one at a time, and `javatopython-converter` hands a finished port to `port-parity`, which keeps it in step through reviewed PRs.
 
@@ -289,7 +289,7 @@ The skills are held to the same process they enforce.
 | A validator in CI | `tools/validate_skills.py` checks each skill's frontmatter and description length, that links and bundled paths resolve, that the README lists the skill and has a change-log row for it, and that no private project name slips into a tracked file. |
 | Plugin validation | CI runs `claude plugin validate --strict .` with a Claude Code CLI pinned by version and checksum. |
 | Versioning | A PR that changes what the plugin ships raises `version` in `.claude-plugin/plugin.json`, so `claude plugin update` picks it up; CI fails one that forgets. `README.md`, `docs/`, `tools/` (except `tools/skills-index.json` and `tools/skill_index.py`, which the category plugins are built from) and `.github/` are exempt. |
-| Script tests | Every bundled script's unit tests run under a 95% coverage gate. |
+| Script tests | Every bundled script's unit tests run under a 95% coverage gate, for the total and for each file. |
 | Security scanning | CodeQL, dependency review and Gitleaks on each PR, plus a weekly scan of the whole history. |
 
 **The November 2026 review series.** In [#37](https://github.com/manojkhanwalkar/claude-skills/pull/37) to [#64](https://github.com/manojkhanwalkar/claude-skills/pull/64), every skill was reviewed in its own PR: callers and callees agreed on contracts and return formats, every reviewer adopted one severity scale and one set of limits, stale versions and standards were refreshed, and the 27 descriptions were cut from about 26,000 characters of the skill listing to under 11,000.

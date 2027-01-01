@@ -166,7 +166,8 @@ def apply_profile(settings: dict, wanted: dict[str, str], recorded: dict[str, st
 
     Returns the new settings, what the tool now owns (to record), and the user's own entries it kept.
     An existing entry is the tool's when it still holds the value the tool recorded for it; any other
-    existing entry for an indexed skill is the user's and is kept (reported) unless `force`.
+    existing entry for an indexed skill is the user's and is kept (reported when it differs) unless
+    `force`. An entry of the tool's for a skill no longer in the index stays recorded, so `reset` finds it.
     With `reset`, only the tool's entries are removed. Other keys and unindexed skills are untouched.
     """
     result = dict(settings)
@@ -175,22 +176,24 @@ def apply_profile(settings: dict, wanted: dict[str, str], recorded: dict[str, st
         raise ValueError("skillOverrides in the settings file is not an object")
     merged = dict(current or {})
     owned, kept = {}, []
-    for skill, value in wanted.items():
-        existing = merged.get(skill)
-        mine = existing is None or recorded.get(skill) == existing
+    for skill in dict.fromkeys([*wanted, *recorded]):
+        value, existing = wanted.get(skill), merged.get(skill)
+        mine = existing is not None and recorded.get(skill) == existing
         if reset:
-            if existing is not None and recorded.get(skill) == existing:
+            if mine:
                 del merged[skill]
-            continue
-        if mine or force or existing == value:
+        elif value is None:
+            if mine:
+                owned[skill] = existing
+        elif existing is None or mine or (force and existing != value):
             merged[skill] = value
             owned[skill] = value
-        else:
+        elif existing != value:
             kept.append(f"{skill}={existing}")
     if merged:
         result["skillOverrides"] = dict(sorted(merged.items()))
-    else:
-        result.pop("skillOverrides", None)
+    elif current:
+        del result["skillOverrides"]
     return result, owned, kept
 
 
@@ -257,19 +260,21 @@ def profile(root: Path, project: Path, chosen: list[str], mode: str, shared: boo
     record_file = record_path(path, records)
     recorded = read_json(record_file, "the profile record")
     updated, owned, kept = apply_profile(settings, wanted, recorded, reset, force)
-    hidden = sum(1 for v in owned.values() if v != "on")
+    states = [v for s, v in owned.items() if s in wanted]
+    hidden = sum(1 for v in states if v != "on")
     lines = [f"{path}: removed the entries this tool wrote" if reset
-             else f"{path}: {len(owned) - hidden} skills set on, {hidden} set to {mode}"]
+             else f"{path}: {len(states) - hidden} skills set on, {hidden} set to {mode}"]
     if kept:
         lines.append("kept your own settings (use --force to replace): " + ", ".join(kept))
     if dry_run:
         return "\n".join(lines) + " (dry run)\n" + json.dumps(updated, indent=2, ensure_ascii=False)
-    write_json(path, updated)
+    if updated != settings:
+        write_json(path, updated)
     if reset or not owned:
         record_file.unlink(missing_ok=True)
     else:
         write_json(record_file, owned)
-    if not existed and not shared and git_ignored(project, path) is False:
+    if not existed and path.exists() and not shared and git_ignored(project, path) is False:
         lines.append(f"note: git doesn't ignore {path.relative_to(project)}; add it to .gitignore or "
                      ".git/info/exclude so it isn't committed")
     return "\n".join(lines)

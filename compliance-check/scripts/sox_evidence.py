@@ -35,9 +35,14 @@ LABEL_RE = re.compile(r"[\w .:/-]{1,50}")
 GH_TIMEOUT_S = 60
 GH_PAGINATED_TIMEOUT_S = 300  # one timeout covers every page of a --paginate call
 RUNS_CAP, INCIDENTS_CAP, PRS_CAP = 1000, 500, 1000  # API / gh list limits; reaching one is a gap
+PAGE = 100  # commits per call, the most the API gives
+PR_COMMITS_CAP = 250  # the most commits the API lists for one pull request
 # gh's review authors carry only a login, so bots are known by name ("[bot]" logins are always bots).
 KNOWN_BOTS = {"github-actions", "dependabot", "copilot-pull-request-reviewer", "renovate", "mergify",
               "claude", "coderabbitai", "sourcery-ai", "codecov", "sonarcloud"}
+FAILED = ("failure", "timed_out", "startup_failure")  # workflow run conclusions that count as failures
+# The repository fields kept as evidence. The API's reply also holds temp_clone_token, a clone credential.
+REPO_FIELDS = ("full_name", "visibility", "archived", "default_branch", "created_at", "updated_at", "pushed_at")
 SEVERITY_ORDER = {"High": 0, "Medium": 1, "Low": 2, "Info": 3}
 
 
@@ -186,12 +191,20 @@ def is_bot(login: str | None, bots: set[str]) -> bool:
     return name.endswith("[bot]") or name in bots
 
 
-def _approvals(pr: dict, bots: set[str]) -> list[dict]:
+def _verdicts(pr: dict, bots: set[str]) -> list[dict]:
+    """Approvals and change requests by people other than the author, oldest first."""
     author = (pr.get("author") or {}).get("login")
-    return [r for r in pr.get("reviews") or []
-            if r.get("state") == "APPROVED"
-            and (r.get("author") or {}).get("login") not in (None, author)
-            and not is_bot((r.get("author") or {}).get("login"), bots)]
+    found = [r for r in pr.get("reviews") or []
+             if r.get("state") in ("APPROVED", "CHANGES_REQUESTED")
+             and (r.get("author") or {}).get("login") not in (None, author)
+             and not is_bot((r.get("author") or {}).get("login"), bots)]
+    return sorted(found, key=lambda r: r.get("submittedAt") or "")
+
+
+def _standing_approvals(verdicts: list[dict]) -> list[dict]:
+    """The approvals that stand: each reviewer's latest verdict, where that is an approval."""
+    latest = {r["author"]["login"]: r for r in verdicts}
+    return [r for r in latest.values() if r.get("state") == "APPROVED"]
 
 
 def check_change(pack: Pack, prs: list[dict], emergency_labels: set[str],
@@ -201,10 +214,10 @@ def check_change(pack: Pack, prs: list[dict], emergency_labels: set[str],
     for pr in prs:
         labels = {lbl.get("name", "").lower() for lbl in pr.get("labels") or []}
         emergency = bool(labels & emergency_labels)
-        approvals = _approvals(pr, set(bots))
+        verdicts = _verdicts(pr, set(bots))
         merged_at = pr.get("mergedAt") or ""
-        before = [r for r in approvals if (r.get("submittedAt") or "") <= merged_at]
-        after = [r for r in approvals if (r.get("submittedAt") or "") > merged_at]
+        before = _standing_approvals([r for r in verdicts if (r.get("submittedAt") or "") <= merged_at])
+        after = _standing_approvals([r for r in verdicts if (r.get("submittedAt") or "") > merged_at])
         head = pr.get("headRefOid")
         final = [r for r in before if (r.get("commit") or {}).get("oid") in (None, head)]
         item = f"PR #{pr.get('number')}"
@@ -254,14 +267,13 @@ def check_runs(pack: Pack, runs: list[dict]) -> list[dict]:
     for run in sorted(runs, key=lambda r: r.get("created_at") or ""):
         wf = by_wf.setdefault(run.get("name") or "?", {"runs": 0, "failures": 0, "scheduled": False, "last": None})
         wf["runs"] += 1
-        failed = run.get("conclusion") in ("failure", "timed_out", "startup_failure")
-        wf["failures"] += failed
+        wf["failures"] += run.get("conclusion") in FAILED
         if run.get("event") == "schedule":
             wf["scheduled"] = True
-            wf["last"] = run.get("conclusion")
+            wf["last"] = run.get("conclusion") or wf["last"]  # a run in progress says nothing yet
     rows = []
     for name, wf in sorted(by_wf.items()):
-        if wf["scheduled"] and wf["last"] in ("failure", "timed_out", "startup_failure"):
+        if wf["scheduled"] and wf["last"] in FAILED:
             pack.flag("SOX-OPS1", "Medium", f"workflow {name}", "latest scheduled run failed")
         rows.append({"workflow": name, **wf})
     return rows
@@ -290,19 +302,6 @@ def minimise_run(r: dict) -> dict:
                                   "head_branch", "html_url")} | {"actor": (r.get("actor") or {}).get("login")}
 
 
-def mainline(commits: list[dict]) -> list[dict]:
-    """The first-parent chain from the newest listed commit: what was pushed or merged onto the branch.
-
-    Commits that reached the branch as the second parent of a merge are checked through that merge."""
-    by_sha = {c.get("sha"): c for c in commits}
-    chain, sha = [], commits[0].get("sha") if commits else None
-    while sha in by_sha and len(chain) < len(by_sha):
-        chain.append(by_sha[sha])
-        parents = by_sha[sha].get("parents") or []
-        sha = parents[0].get("sha") if parents else None
-    return chain
-
-
 def retention_gap(retention_days: int | None, since: dt.date, today: dt.date) -> int:
     """Days at the start of the period whose workflow logs GitHub has already deleted."""
     if retention_days is None:
@@ -313,13 +312,236 @@ def retention_gap(retention_days: int | None, since: dt.date, today: dt.date) ->
 
 # ---------- gathering ----------
 
+def _base(pr: dict) -> str | None:
+    """The branch a pull request was merged into."""
+    return (pr.get("base") or {}).get("ref")
+
+
+class Branch:
+    """The default branch: what was pushed to it in the period, and the pull requests that brought commits in.
+
+    The commits API can't list the pushes of a period. It goes by committer date, which the committer sets,
+    and it stops at a commit older than `since`, so an older date also hides the newer commits below it.
+    pushed() therefore walks down from the branch's head. At most max_lookups API calls are made in all.
+    """
+
+    def __init__(self, gh: Gh, pack: Pack, repo: str, name: str, since: str, until: str, max_lookups: int):
+        self.gh, self.pack, self.repo, self.name = gh, pack, repo, name
+        self.since, self.until, self.max_lookups = since, until, max_lookups
+        self.lookups = 0
+        self.commits: dict[str, dict] = {}     # every commit read so far, by sha
+        self.pages: dict[str, list[dict]] = {}  # a commit and up to 99 of its ancestors, by its sha
+        self.pr_by_commit: dict = {}
+        self.elsewhere: dict[str, list[dict]] = {}  # merged PRs of a commit that has none into this branch
+        self.renamed: dict[str, bool | None] = {}   # whether a branch name is a former name of this branch
+        self.first_merge = ""                  # when the earliest known PR was merged into this branch by its name
+        self.unread: dict[str, set] = {}       # PRs whose approvals are not in the pack, by the reason
+        self.merged_on: dict[str, str] = {}    # the day a commit's pull request was merged into this branch
+
+    def day(self, commit: dict) -> str:
+        return (commit.get("date") or self.since)[:10]
+
+    def in_period(self, commit: dict) -> bool:
+        return self.since <= self.day(commit) <= self.until
+
+    def merged_here(self, at: str):
+        """Note that a pull request was merged into this branch, by its present name, at this time."""
+        self.first_merge = min(filter(None, (self.first_merge, at)), default="")
+
+    def _get(self, path: str, paginate: bool = False):
+        """gh.api(), counted as a lookup; raises GhError once max_lookups have been made."""
+        if self.lookups >= self.max_lookups:
+            raise GhError(f"{self.max_lookups} lookups made; raise --max-lookups")
+        self.lookups += 1
+        return self.gh.api(path, paginate)
+
+    def add(self, commits: list[dict]) -> list[dict]:
+        slim = [minimise_commit(c) for c in commits]
+        for c in slim:
+            self.commits.setdefault(c["sha"], c)
+        return slim
+
+    def page(self, sha: str) -> list[dict]:
+        if sha not in self.pages:
+            self.pages[sha] = self.add(self._get(f"repos/{self.repo}/commits?sha={sha}&per_page={PAGE}") or [])
+        return self.pages[sha]
+
+    def pr_for(self, sha: str):
+        """The number of the PR that brought a commit into this branch, None when there is none, or "unchecked"
+        when the lookup failed (recorded as a gap) or max_lookups was reached.
+
+        For a commit on the default branch GitHub names the PR that brought it there. A PR merged into another
+        branch is kept in `elsewhere`, for trace()."""
+        if sha in self.pr_by_commit:
+            return self.pr_by_commit[sha]
+        if self.lookups >= self.max_lookups:
+            return "unchecked"
+        try:
+            pulls = self._get(f"repos/{self.repo}/commits/{sha}/pulls")
+        except GhError as exc:
+            self.pack.gaps.append(f"change/commit {sha[:12]}: PR lookup failed ({exc})")
+            self.pr_by_commit[sha] = "unchecked"
+            return "unchecked"
+        merged = [p for p in pulls or [] if p.get("merged_at")]
+        here = [p for p in merged if _base(p) == self.name]
+        for p in here:
+            self.merged_here(p["merged_at"])
+        if not here:
+            self.elsewhere[sha] = merged
+            try:
+                here = [p for p in merged if not self._stacked(p) and self._was_named(_base(p))]
+            except GhError:
+                pass  # trace() asks again, and records a gap
+        if here:
+            self.merged_on[sha] = min(p["merged_at"][:10] for p in here)
+        self.pr_by_commit[sha] = here[0]["number"] if here else None
+        return self.pr_by_commit[sha]
+
+    def _stacked(self, pr: dict) -> bool:
+        """Whether GitHub merged this PR as part of a stack on this branch: its base is the PR below it."""
+        return ((pr.get("stack") or {}).get("base") or {}).get("ref") == self.name
+
+    def _was_named(self, name: str | None) -> bool | None:
+        """Whether name is a former name of this branch: GitHub answers for a renamed branch with the branch as
+        it is called now. None when it knows no such branch, as after a rename by hand or a deletion. Raises
+        GhError when it can't be asked."""
+        if name not in self.renamed:
+            try:
+                quoted = urllib.parse.quote(name or "", safe="")
+                self.renamed[name] = self._get(f"repos/{self.repo}/branches/{quoted}")["name"] == self.name
+            except GhError as exc:
+                if "HTTP 404" not in str(exc):
+                    raise
+                self.renamed[name] = None
+        return self.renamed[name]
+
+    def trace(self, sha: str, pushed: bool) -> tuple[str, str]:
+        """("ok", ""), ("gap", why) or ("exception", why) for a commit: did a pull request bring it into this branch?
+
+        pushed says that the commit is on this branch, so a PR that brought it here lists the commit itself, not
+        only the squash or merge commit of an earlier PR."""
+        number = self.pr_for(sha)
+        others = self.elsewhere.get(sha, [])
+        if number is not None:
+            for p in others:
+                if self.renamed.get(_base(p)):
+                    self._unread(f"merged into {_base(p)}, a former name of {self.name}", p)
+            return "ok", ""
+        verdicts = [self._follow(p, {sha}, pushed, set()) for p in others]
+        if "ok" in verdicts:
+            return "ok", ""
+        named = ", ".join(f"PR #{p['number']} was merged into {_base(p)}" for p in others)
+        if "gap" in verdicts:
+            return "gap", named
+        return "exception", f"no pull request merged into {self.name}" + (f" ({named})" if named else "")
+
+    def _unread(self, reason: str, pr: dict):
+        """Note a PR whose approvals are not in the pack, under the reason why."""
+        self.unread.setdefault(reason, set()).add(pr["number"])
+
+    def _follow(self, pr: dict, shas: set[str], pushed: bool, seen: set[int]) -> str:
+        """trace() for a PR merged into another branch: whether that branch reached this one through a PR of its own."""
+        base = _base(pr)
+        seen.add(pr["number"])
+        if self._stacked(pr):
+            self._unread(f"merged as part of a stack on {self.name}", pr)
+            return "ok"
+        if not pushed:
+            shas = shas | {pr.get("merge_commit_sha")} - {None}
+        verdict = "exception"
+        try:
+            if self._was_named(base):
+                self._unread(f"merged into {base}, a former name of {self.name}", pr)
+                return "ok"
+            head = urllib.parse.quote(f"{self.repo.split('/')[0]}:{base}", safe=":")
+            later = self._get(f"repos/{self.repo}/pulls?state=closed&head={head}&per_page={PAGE}") or []
+            if len(later) >= PAGE:
+                verdict = "gap"
+            for p in later:
+                if not p.get("merged_at") or p["number"] in seen:
+                    continue
+                held = self._get(f"repos/{self.repo}/pulls/{p['number']}/commits?per_page={PAGE}", True) or []
+                if shas & {c.get("sha") for c in held}:
+                    found = "ok" if _base(p) == self.name else self._follow(p, shas, pushed, seen)
+                    if found == "ok":
+                        return "ok"
+                    verdict = "gap" if found == "gap" else verdict
+                elif not pushed or len(held) >= PR_COMMITS_CAP:
+                    verdict = "gap"  # a rebased branch holds the change under another sha, or the list is cut off
+        except GhError:
+            return "gap"
+        # A name GitHub no longer knows may be this branch's own former one, unless this branch had PRs before.
+        if self.renamed[base] is None and not (self.first_merge and self.first_merge < pr["merged_at"]):
+            return "gap"
+        return verdict
+
+    def _starts_before(self, commit: dict) -> bool:
+        """Whether the walk ends at a commit dated before the period. GitHub sets a PR's merge time, so that
+        decides. A direct push is in the period when a commit below it is dated in or after the period, and
+        otherwise can't be placed: a gap."""
+        sha = commit["sha"]
+        self.pr_for(sha)
+        if sha in self.merged_on:
+            return self.merged_on[sha] < self.since
+        if any(self.day(c) >= self.since for c in self.page(sha)):
+            return False
+        self.pack.gaps.append(
+            f"change/commits: stopped at {sha[:12]}, dated {self.day(commit)}, with no pull request merged into "
+            f"{self.name}. The date is the committer's, so it and direct pushes below it may have been pushed in "
+            "the period; check the repository's activity page")
+        return True
+
+    def walk(self, head: str | None) -> list[dict]:
+        """The first-parent chain from head down to the start of the period: what was pushed or merged onto the
+        branch. Commits that came in as the second parent of a merge are checked through that merge. Where the
+        chain can't be followed there is a gap."""
+        chain, seen, sha = [], set(), head
+        try:
+            while sha and sha not in seen:
+                if sha not in self.commits:
+                    self.page(sha)
+                commit = self.commits.get(sha)
+                if commit is None:
+                    raise GhError("GitHub did not return it")
+                if self.day(commit) < self.since and self._starts_before(commit):
+                    break
+                seen.add(sha)
+                chain.append(commit)
+                sha = next((p["sha"] for p in commit["parents"]), None)
+        except GhError as exc:
+            self.pack.gaps.append(f"change/commits: not followed past {sha[:12]}, so no push from there down is "
+                                  f"checked ({exc})")
+        return chain
+
+    def pushed(self, head: str | None, today: str) -> list[dict]:
+        """The commits of the chain to check for the period.
+
+        When the period ends today or later that is the whole chain. Otherwise it starts at the newest commit
+        dated in the period: one dated after it is taken as pushed after it, and one dated before it that
+        lies on top, with no pull request, can't be placed: a gap."""
+        chain = self.walk(head)
+        if self.until >= today:
+            return chain
+        start = next((i for i, c in enumerate(chain) if self.in_period(c)), len(chain))
+        top = []
+        for c in chain[:start]:
+            # What lies above a commit dated after the period was pushed after the period too.
+            top = [] if self.day(c) > self.until else top + [c]
+        for c in top:
+            if self.trace(c["sha"], True)[0] != "ok":
+                self.pack.gaps.append(
+                    f"change/commits: {c['sha'][:12]}, dated {self.day(c)}, has no pull request merged into "
+                    f"{self.name} and was pushed in the period or after it; check the repository's activity page")
+        return chain[start:]
+
+
 def gather_all(gh: Gh, repo: str, since: str, until: str, environment: str | None,
                emergency: set[str], incident_labels: list[str], max_lookups: int,
                today: dt.date, bots: set[str] = frozenset(KNOWN_BOTS)) -> Pack:
     """Gather every area. Raises GhError when the repository itself can't be read (signed out, no access)."""
     pack = Pack()
     meta = gh.api(f"repos/{repo}") or {}
-    pack.evidence["repo"] = {"meta": meta}
+    pack.evidence["repo"] = {"meta": {k: meta[k] for k in REPO_FIELDS if k in meta}}
     branch = meta.get("default_branch") or "main"
 
     # Access management (SOX-AC): who can administer, merge, bypass and deploy.
@@ -355,6 +577,8 @@ def gather_all(gh: Gh, repo: str, since: str, until: str, environment: str | Non
         check_branch_controls(pack, branch, controls)
     for rs_id in sorted({r.get("ruleset_id") for r in rules or [] if r.get("ruleset_id")}):
         rs = pack.gather("change", f"ruleset_{rs_id}", lambda i=rs_id: gh.api(f"repos/{repo}/rulesets/{i}"), {}) or {}
+        if rs and rs.get("bypass_actors") is None:  # GitHub leaves the key out for a caller who can't edit the ruleset
+            pack.gaps.append(f"change/ruleset_{rs_id}: bypass actors not visible (needs admin)")
         for actor in rs.get("bypass_actors") or []:
             pack.flag("SOX-AC7", "Medium", f"ruleset {rs.get('name', rs_id)}",
                       f"bypass allowed for {actor.get('actor_type')} {actor.get('actor_id')} ({actor.get('bypass_mode')})")
@@ -370,45 +594,40 @@ def gather_all(gh: Gh, repo: str, since: str, until: str, environment: str | Non
     pack.evidence["change"]["merged_pr_rows"] = pr_rows
     if len(prs) >= PRS_CAP:
         pack.gaps.append(f"change/merged_prs: {PRS_CAP} PRs listed (the cap); split the period")
-    pr_by_commit = {r["merge_commit"]: r["number"] for r in pr_rows if r["merge_commit"]}
+    line = Branch(gh, pack, repo, branch, since, until, max_lookups)
+    for r in pr_rows:
+        if r["merge_commit"]:
+            line.pr_by_commit[r["merge_commit"]] = r["number"]
+            line.merged_on[r["merge_commit"]] = r["merged_at"][:10]
+        line.merged_here(r["merged_at"])
 
-    commits = pack.gather("change", "default_branch_commits", lambda: gh.api(
-        f"repos/{repo}/commits?sha={branch}&since={since}T00:00:00Z&until={until}T23:59:59Z&per_page=100",
-        True), []) or []
-    commits = [minimise_commit(c) for c in commits]
-    pack.evidence["change"]["default_branch_commits"] = commits
-    lookups = 0
-
-    def pr_for(sha: str):
-        """The number of the merged PR that brought a commit in, None when there is none, or "unchecked".
-
-        At most max_lookups API calls are made; past that, or when a lookup fails (recorded as a gap),
-        the answer is "unchecked". Answers are cached in pr_by_commit.
-        """
-        nonlocal lookups
-        if sha in pr_by_commit:
-            return pr_by_commit[sha]
-        if lookups >= max_lookups:
-            return "unchecked"
-        lookups += 1
-        try:
-            pulls = gh.api(f"repos/{repo}/commits/{sha}/pulls")
-        except GhError as exc:
-            pack.gaps.append(f"change/commit {sha[:12]}: PR lookup failed ({exc})")
-            return "unchecked"
-        merged = [p["number"] for p in pulls or [] if p.get("merged_at")]
-        pr_by_commit[sha] = merged[0] if merged else None
-        return pr_by_commit[sha]
-
-    unsigned = sum(not c["verified"] for c in commits)
+    # No `until`: a walk to a period that has ended passes through what came after it.
+    line.add(pack.gather("change", "default_branch_commits", lambda: gh.api(
+        f"repos/{repo}/commits?sha={branch}&since={since}T00:00:00Z&per_page={PAGE}", True), []) or [])
+    head = next(iter(line.commits), None)
+    try:
+        head = gh.api(f"repos/{repo}/branches/{branch}")["commit"]["sha"]
+    except (GhError, KeyError, TypeError) as exc:
+        pack.gaps.append(f"change/branch_head: not gathered ({exc}); started at the newest listed commit, so a "
+                         "push above it that carries an older date is not checked")
     # Only the first-parent chain: a feature-branch commit reached main through its merge commit, which
     # is checked here like any other (a local `git merge` pushed to main has no PR and is flagged).
-    for c in mainline(commits):
-        sha = c.get("sha", "")
-        if pr_for(sha) is None:
-            pack.flag("SOX-CM8", "High", f"commit {sha[:12]}", f"on {branch} with no merged pull request")
-    if lookups >= max_lookups:
-        pack.gaps.append(f"change/commits: stopped PR lookups at {max_lookups}; raise --max-lookups")
+    pushed = line.pushed(head, today.isoformat())
+    for c in pushed:  # first, so that trace() knows the oldest PR
+        line.pr_for(c["sha"])
+    for c in pushed:
+        verdict, why = line.trace(c["sha"], True)
+        if verdict == "exception":
+            pack.flag("SOX-CM8", "High", f"commit {c['sha'][:12]}", f"on {branch} with {why}")
+        elif verdict == "gap":
+            pack.gaps.append(f"change/commit {c['sha'][:12]}: {why}; can't tell how it reached {branch}, so check that "
+                             "it was reviewed")
+    commits = [c for c in line.commits.values() if line.in_period(c)]
+    pack.evidence["change"]["default_branch_commits"] = commits
+    outside = [c for c in pushed if not line.in_period(c)]
+    if outside:
+        pack.evidence["change"]["commits_dated_outside_the_period"] = outside
+    unsigned = sum(not c["verified"] for c in commits)
     pack.evidence["change"]["unsigned_commits"] = unsigned
     if commits and unsigned:
         pack.flag("SOX-EVD3", "Info", f"branch {branch}",
@@ -428,9 +647,18 @@ def gather_all(gh: Gh, repo: str, since: str, until: str, environment: str | Non
         for d in deps:
             if not (since <= (d.get("created_at") or "")[:10] <= until):
                 continue
-            if pr_for(d.get("sha", "")) is None:
-                pack.flag("SOX-CM9", "High", f"deployment {d.get('id')} to {env['name']}",
-                          f"deployed commit {d.get('sha', '')[:12]} has no merged pull request")
+            verdict, why = line.trace(d.get("sha", ""), False)
+            item, deployed = f"deployment {d.get('id')} to {env['name']}", f"deployed commit {d.get('sha', '')[:12]}"
+            if verdict == "exception":
+                pack.flag("SOX-CM9", "High", item, f"{deployed} has {why}")
+            elif verdict == "gap":
+                pack.gaps.append(f"deploy/{item}: {deployed}: {why}; can't tell whether that change was merged into "
+                                 f"{branch}, so check that it was reviewed")
+    if line.lookups >= max_lookups:
+        pack.gaps.append(f"change/commits: stopped PR lookups at {max_lookups}; raise --max-lookups")
+    for reason, numbers in sorted(line.unread.items()):
+        pack.gaps.append(f"change/merged_prs: {', '.join(f'#{n}' for n in sorted(numbers))} {reason}, so not in the "
+                         "list of merged PRs; check their approvals by hand")
     pack.gather("deploy", "releases", lambda: gh.api(f"repos/{repo}/releases?per_page=100", True), [])
 
     # Operations (SOX-OPS): job failures and incident records.
@@ -470,6 +698,11 @@ def gather_all(gh: Gh, repo: str, since: str, until: str, environment: str | Non
 
 # ---------- output ----------
 
+def table_row(*cells) -> str:
+    """One Markdown table row. Titles and names from GitHub can hold "|" or a line break, which would break it."""
+    return "| " + " | ".join(re.sub(r"\s*[\r\n]+\s*", " ", str(c)).replace("|", "\\|") for c in cells) + " |"
+
+
 def render_summary(pack: Pack, repo: str, since: str, until: str, generated: str) -> str:
     """Render summary.md: exceptions most severe first, the access listing, deploy access, the PR
     population, the gaps and how to keep the pack."""
@@ -480,21 +713,21 @@ def render_summary(pack: Pack, repo: str, since: str, until: str, generated: str
              "not an audit opinion._", "",
              "Exceptions: " + " · ".join(f"{s} {n}" for s, n in counts.items()), "",
              "## Exceptions", "", "| Severity | SOX item | Item | Detail |", "|---|---|---|---|"]
-    lines += [f"| {e['severity']} | {e['id']} | {e['item']} | {e['detail']} |" for e in ex] or ["| – | – | none | – |"]
+    lines += [table_row(e["severity"], e["id"], e["item"], e["detail"]) for e in ex] or ["| – | – | none | – |"]
     listing = pack.evidence.get("access", {}).get("listing", {})
     lines += ["", "## Access listing (for the periodic access review)", "",
               "| Role | Logins |", "|---|---|"]
-    lines += [f"| {role} | {', '.join(who) or '–'} |" for role, who in listing.items()]
+    lines += [table_row(role, ", ".join(who) or "–") for role, who in listing.items()]
     envs = pack.evidence.get("deploy", {}).get("environment_rows", [])
     lines += ["", "## Who can deploy", "", "| Environment | Required reviewers | Prevent self-review | Branch policy |",
               "|---|---|---|---|"]
-    lines += [f"| {e['name']} | {', '.join(e['reviewers']) or '–'} | {e['prevent_self_review']} | "
-              f"{'set' if e['branch_policy'] else 'none'} |" for e in envs] or ["| – | – | – | – |"]
+    lines += [table_row(e["name"], ", ".join(e["reviewers"]) or "–", e["prevent_self_review"],
+                        "set" if e["branch_policy"] else "none") for e in envs] or ["| – | – | – | – |"]
     prs = pack.evidence.get("change", {}).get("merged_pr_rows", [])
     lines += ["", f"## Change population ({len(prs)} merged PRs)", "",
               "| PR | Author | Approvers | Merged by | Merged at | Emergency |", "|---|---|---|---|---|---|"]
-    lines += [f"| #{p['number']} | {p['author']} | {', '.join(p['approvers'] + p['retro_approvers']) or '–'} | "
-              f"{p['merged_by']} | {p['merged_at']} | {'yes' if p['emergency'] else ''} |" for p in prs]
+    lines += [table_row(f"#{p['number']}", p["author"], ", ".join(p["approvers"] + p["retro_approvers"]) or "–",
+                        p["merged_by"], p["merged_at"], "yes" if p["emergency"] else "") for p in prs]
     lines += ["", "## Gaps (not gathered)", ""] + [f"- {g}" for g in pack.gaps] + [
         "", "## Keeping this evidence", "",
         "Store this folder in write-once storage (object lock or WORM) for the retention period, and "
@@ -547,7 +780,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--bot", action="append", default=[],
                     help="another login whose approvals don't count (repeatable; [bot] logins and well-known "
                          "bots are always excluded)")
-    ap.add_argument("--max-lookups", type=int, default=200, help="cap on per-commit PR lookups")
+    ap.add_argument("--max-lookups", type=int, default=200, help="cap on the calls that read commits and look up their PRs")
     args = ap.parse_args(argv)
     args.until = args.until or dt.date.today().isoformat()
     args.emergency_label = args.emergency_label or ["emergency", "hotfix"]

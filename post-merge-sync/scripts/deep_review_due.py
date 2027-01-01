@@ -5,13 +5,17 @@ Usage (in the repository): deep_review_due.py --base <default> [--since MERGED_A
 Prints one JSON line: {"status": "not-due"|"due"|"deferred", "count": N, "last": PR number or null}.
 `count` is the code-changing PRs merged since the last deep review: a merged PR whose branch is
 `deep-review/...` or whose title starts `Deep review:`, or `--since` (from memory) when that is later.
-`--deferred` (a recorded user decision) holds only below the ceiling.
+`--since` is an ISO date or time (no offset means UTC); anything else, or a future time, exits 2: a bad
+memory value must not hide a due review. `--deferred` (a recorded user decision) holds only below the
+ceiling.
 """
 import argparse
+import datetime
 import json
 import re
 import subprocess
 
+CLOCK_SLACK = datetime.timedelta(minutes=1)  # GitHub's clock may be a little ahead of this one
 FIELDS = "number,mergedAt,author,title,headRefName,files"
 # Markdown that is the product (skills, agent definitions, prompt templates) counts as code.
 PRODUCT = re.compile(r"(^|/)SKILL\.md$|(^|/)\.claude/agents/|^templates/")
@@ -28,6 +32,22 @@ def merged_prs(base, limit=200):
         if len(prs) < limit:
             return prs
         limit *= 4
+
+
+def utc_time(text):
+    """`text` in the form of gh's mergedAt (2026-01-31T09:00:00Z), so the two compare as text."""
+    if not text:
+        return ""
+    try:
+        time = datetime.datetime.fromisoformat(re.sub(r"[Zz]$", "+00:00", text.strip()))
+        if time.tzinfo is None:
+            time = time.replace(tzinfo=datetime.timezone.utc)
+        time = time.astimezone(datetime.timezone.utc)
+    except (ValueError, OverflowError):
+        raise argparse.ArgumentTypeError(f"not an ISO date or time: {text!r}") from None
+    if time > datetime.datetime.now(datetime.timezone.utc) + CLOCK_SLACK:
+        raise argparse.ArgumentTypeError(f"in the future: {text!r}")
+    return time.replace(microsecond=0, tzinfo=None).isoformat() + "Z"
 
 
 def is_deep_review(pr):
@@ -57,7 +77,8 @@ def check(prs, since="", deferred=False, cadence=10, ceiling=30):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True)
-    parser.add_argument("--since", default="", help="mergedAt of the last deep review in memory")
+    parser.add_argument("--since", type=utc_time, default="",
+                        help="mergedAt of the last deep review in memory")
     parser.add_argument("--deferred", action="store_true")
     parser.add_argument("--cadence", type=int, default=10)
     parser.add_argument("--ceiling", type=int, default=30)

@@ -78,7 +78,7 @@ Read `references/lint.md` now. Start with the mechanical id audit, so numbering 
 python3 -I "${CLAUDE_SKILL_DIR}/scripts/spec_ids.py" <spec.md> [--pattern '<the spec'"'"'s own id regex>'] [--families FR,NFR,BR]
 ```
 
-It reads the spec as data and lists, per id family, the definitions in order, the ids to move (outside the longest in-order run), duplicates, undefined references, gaps, and rule labels the spec's own id pattern doesn't match; history sections are skipped. A Claude Doc is exported or read to a scratch file first. Then check every item and record findings with the item id (or the section, for prose), the defect, and the fix:
+It reads the spec as data and lists, per id family, the definitions in order, the ids to move (outside the longest in-order run), duplicates, undefined references, gaps, rule labels the spec's own id pattern doesn't match, `--families` names with no definition, and a code fence that is never closed (the rest of the spec was not read). History sections are skipped and listed: when one is really a feature ("History view"), run again with `--history` and the real history headings. A Claude Doc is exported or read to a scratch file first. Then check every item and record findings with the item id (or the section, for prose), the defect, and the fix:
 
 | Check | Finds |
 |---|---|

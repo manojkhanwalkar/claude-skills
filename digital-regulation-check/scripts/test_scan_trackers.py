@@ -26,6 +26,12 @@ class LineTest(unittest.TestCase):
         self.assertIn(("third-party-script", "cdn.example.com"), got)
         self.assertNotIn("no-sri", [k for k, _ in got])
 
+    def test_unquoted_src(self):
+        for src in ("https://cdn.example.com/x.js", "//cdn.example.com/x.js"):
+            self.assertEqual(hits(f"<script async src={src}></script>"),
+                             [("third-party-script", "cdn.example.com"), ("no-sri", "cdn.example.com")])
+        self.assertEqual(hits("<script src=/js/app.js></script><script src=//localhost></script>"), [])
+
     def test_local_and_relative_scripts_ignored(self):
         self.assertEqual(hits('<script src="/js/app.js"></script>'), [])
         self.assertEqual(hits('<script src="http://localhost:8080/x.js"></script>'), [])
@@ -169,8 +175,31 @@ class FileTest(unittest.TestCase):
         out = self.run_main(self.root, page, page)[1]
         self.assertEqual(len(out.strip().splitlines()), 2, out)
 
-    def test_missing_path(self):
-        self.assertEqual(self.run_main(os.path.join(self.root, "nope.js"))[:2], (0, ""))
+    def test_a_missing_path_is_an_error_when_named_and_a_note_when_listed(self):
+        nope = os.path.join(self.root, "nope.js")
+        rc, out, err = self.run_main(nope)
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("nope.js: not found\n", err)
+        rc, _, err = self.run_main("--files-from", "-", stdin=nope + "\n")
+        self.assertEqual(rc, 0)
+        self.assertIn("nope.js: not found (deleted?)", err)
+
+    def test_what_cannot_be_read_is_named(self):
+        with open(os.path.join(self.root, "big.js"), "w") as f:
+            f.write("x" * (t.MAX_FILE_BYTES + 1))
+        err = self.run_main(self.root)[2]
+        self.assertIn("big.js: larger than 2 MB", err)
+        self.assertIn("bin.js: binary or UTF-16", err)
+        self.assertIn("# 2 path(s) not scanned", err)
+
+    def test_razor_astro_and_module_typescript_files_are_scanned(self):
+        names = ["_Layout.cshtml", "App.razor", "page.astro", "a.mts", "b.cts"]
+        for name in names:
+            with open(os.path.join(self.root, name), "w") as f:
+                f.write("const s = '<script src=\"https://www.googletagmanager.com/gtm.js\"></script>';\n")
+        out = self.run_main(self.root)[1]
+        for name in names:
+            self.assertIn(f"{name}:1: tracker: Google Analytics/Tag Manager", out)
 
 
 if __name__ == "__main__":

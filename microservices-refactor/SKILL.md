@@ -89,7 +89,7 @@ Read `references/checklist.md` (sections "Extract" and "Usual mistakes in the co
 3. **Remote client** behind the flag, off by default; turned on in stages (Phase 2, step 4.5).
 4. **Cut-over and removal**: the remote path becomes the only one; the old implementation, the flag and its settings go in the same PR, since removing code is undone by a revert.
 
-PRs 2 and 3 can run in parallel, one agent and branch each, once the contract is written and when they touch different modules; merge the service first, then rebase the client and rerun its contract tests. A **data move** adds PRs of its own: the backfill and sync before PR 3 takes traffic, and, after cut-over, stopping the monolith writing, revoking its access, and dropping or archiving its copy after the retention period.
+PRs 2 and 3 can run in parallel, one agent and branch each, once the contract is written and when they touch different modules; merge the service first, then merge the default branch into the client's branch (no rebase: it is already pushed) and rerun its contract tests. A **data move** adds PRs of its own: the backfill and sync before PR 3 takes traffic, and, after cut-over, stopping the monolith writing, revoking its access, and dropping or archiving its copy after the retention period.
 
 **Stop for sign-off before the point of no easy return.** Before any PR that stops the monolith writing the moved data, revokes its access, or drops or archives tables, stop and get the user's explicit approval of that step in this session (a generic "next" is not enough; name the step); Phase 0, step 5 says what autonomy changes. Never drop or archive tables in the same PR as the cut-over.
 

@@ -108,6 +108,31 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(report.order["FR"], ["1", "2"])
         self.assertEqual(report.undefined, [])
 
+    def test_a_longer_fence_is_not_closed_by_a_shorter_one(self):
+        for inner in ("```", "```text\n- **FR-7: example**\n```"):
+            report = spec_ids.audit(f"- **FR-1: a**\n````\n{inner}\n````\n- **FR-2: b** uses FR-9\n- **FR-2: c**\n")
+            self.assertEqual(["1", "2", "2"], report.order["FR"], inner)
+            self.assertEqual((["FR-2"], ["FR-9"], None), (report.duplicates, report.undefined, report.open_fence))
+
+    def test_inline_code_on_one_line_does_not_open_a_fence(self):
+        report = spec_ids.audit("- **FR-1: a**\n```code```\n- **FR-2: b** uses FR-9\n")
+        self.assertEqual((["1", "2"], ["FR-9"]), (report.order["FR"], report.undefined))
+
+    def test_an_info_string_or_another_character_does_not_close_a_fence(self):
+        report = spec_ids.audit("```text\n```bash\n~~~\n- **FR-7: example**\n```\n- **FR-1: a**\n")
+        self.assertEqual(["1"], report.order["FR"])
+
+    def test_a_fence_never_closed_is_a_problem(self):
+        report = spec_ids.audit("- **FR-1: a**\n\n  ~~~~\n~~~\n- **FR-2: b**\n")
+        self.assertEqual((3, 1), (report.open_fence, report.problems()))
+        self.assertIn("Code fence never closed, the rest was not read: line 3\n", spec_ids.render(report))
+
+    def test_skipped_history_sections_are_listed(self):
+        report = spec_ids.audit("# S\n## History view\n- **FR-3: rows**\n### History of X\n## Next\n- **FR-1: a**\n")
+        self.assertIn('Skipped as history: "History view" (line 2)\n', spec_ids.render(report))
+        self.assertEqual(0, report.problems())
+        self.assertIn("Skipped as history: none", spec_ids.render(spec_ids.audit("# S\n")))
+
     def test_ties_move_the_id_that_jumped_ahead(self):
         self.assertEqual(spec_ids.audit("- **FR-1: a**\n- **FR-2: b**\n- **FR-4: c**\n- **FR-3: d**\n").out_of_order,
                          ["FR-4"])
@@ -152,6 +177,20 @@ class RenderAndCliTest(unittest.TestCase):
         code, out, _ = self.run_cli(self.write("- **FR-1: a**\n- **FR-2: b** uses FR-1\n"), "--families", "FR")
         self.assertEqual(code, 0)
         self.assertIn("Problems: 0", out)
+
+    def test_cli_family_names_are_stripped_and_a_missing_family_is_a_problem(self):
+        spec = self.write("- **FR-1: a**\n- **NFR-1: b** uses NFR-9\n")
+        code, out, _ = self.run_cli(spec, "--families", "FR, NFR,")
+        self.assertEqual(1, code)
+        self.assertIn("Referenced but not defined: NFR-9", out)
+        self.assertIn("Requested families with no definition: none", out)
+        code, out, _ = self.run_cli(spec, "--families", "FR,BR")
+        self.assertEqual(1, code)
+        self.assertIn("Requested families with no definition: BR\n", out)
+        for empty in ("", " ,"):
+            with self.assertRaises(SystemExit) as stop:
+                self.run_cli(spec, "--families", empty)
+            self.assertEqual(2, stop.exception.code)
 
     def test_cli_unreadable_file(self):
         code, _, err = self.run_cli("/nonexistent/spec.md")
