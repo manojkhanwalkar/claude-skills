@@ -7,6 +7,7 @@ Two tiers, two places: the deterministic tier runs with the unit tests on every 
 - Deterministic tier as tests
 - Live tier workflow
 - The baseline file
+- The gate
 - Rules
 
 ## Deterministic tier as tests
@@ -51,6 +52,8 @@ void behavesAsSpecified(String id, GoldenCase c) {
  "suite":{"pass_rate":0.97,"cost_usd":0.42,"p50_ms":1700,"p95_ms":3100}}
 ```
 
+## The gate
+
 **Definitions** (one way, so every run computes the same answer):
 - a **run** is one execution of a case; a case runs `--runs` times;
 - a case **passes** when its modal answer (the decision, band or tool trace most runs gave) passes every check, **and** its agreement rate (runs giving the modal answer ÷ runs) meets the threshold: 1.0, or the spec's allowance for a fuzzy boundary case;
@@ -60,6 +63,7 @@ void behavesAsSpecified(String id, GoldenCase c) {
 The gate fails when any of these holds:
 - the suite pass rate is under 95%;
 - a case that passed on the baseline fails;
+- a case's agreement rate is under its threshold, even when the suite pass rate holds;
 - the cost, p95 latency or token budget in `budget.json` is breached by more than its tolerance (for example 10%).
 
 ## Rules
