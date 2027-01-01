@@ -5,15 +5,18 @@ Usage:
     python3 -I scan_history.py <repo> --context <commit>:<path>:<line> [--radius <n>]
 
 Reads every commit reachable from any ref (and the reflog with --reflog), including what merge
-commits add relative to their first parent, and checks the lines each commit added. Binary files
-are not scanned. A secret's value is never printed or written: a finding carries a masked form
+commits add relative to their first parent, and checks the lines each commit added. Files git
+treats as binary (such as UTF-16 text) are not scanned; they are counted and listed on stderr.
+With git 2.41 or later a .gitattributes file or core.attributesFile can't make a text file binary;
+.git/info/attributes still can. A shallow clone is an error, since most of its
+history is missing. A secret's value is never printed or written: a finding carries a masked form
 and a keyed fingerprint (HMAC-SHA256 with a local key), which is what an allow-list file lists,
 one per line, with '#' comments. Fingerprints are only comparable on machines that share the key.
 
 --context prints the lines around one finding with every recognised secret masked, so a finding
 can be triaged without showing its value.
 
-Exit status: 0 no findings, 1 findings, 2 usage, I/O or git error.
+Exit status: 0 no findings, 1 findings, 2 usage, I/O or git error, or a shallow clone.
 """
 
 import argparse
@@ -57,28 +60,52 @@ KEY_BEGIN = re.compile(r"-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----
 KEY_END = re.compile(r"-----END ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----")
 KEY_MAX_LINES = 200
 
-# "<something>password<something> = value" in code, JSON, YAML or .env form. The name is a whole run
-# of name characters (the lookbehind anchors it at the run's start) and is checked for a secret-ish
-# word apart: one pattern with the word between two unbounded runs is quadratic on a long run (a hex
-# blob or minified line), which stalled the scan for minutes per line.
-NAME_ASSIGN = re.compile(r"(?<![\w.-])([\w.-]+)[\"']?\s*[:=]\s*")
+# "<something>password<something> = value" in code, JSON, YAML or .env form, also with := (Go), =>
+# (Ruby, PHP), a comparison, or an operator such as += or ||=. The name may be a key in brackets
+# (config["password"] = ...) or a C array (password[] = ...). It is a whole run of name characters
+# (the lookbehind anchors it at the run's start) and is checked for a secret-ish word apart: one
+# pattern with the word between two unbounded runs is quadratic on a long run (a hex blob or
+# minified line), which stalled the scan for minutes per line.
+NAME_ASSIGN = re.compile(r"(?<![\w.-])([\w.-]+)(?:[\"']?(\])|(\[\w{0,40}\])|[\"'])?\s*(\??)"
+                         r"((?:[:!+]|\|\||\?\?|&&)?={1,3}>?|:)\s*")
+# Go's "var password string = " and SQL's "password varchar(20) := ": a type stands between. PHP's
+# "$password .= " has the same shape.
+DECLARED = re.compile(r"(?<![\w.-])([\w.-]+)[ \t]{1,4}[\w.]{1,40}(?:\(\d{1,4}\))?[ \t]{0,4}:?=[ \t]{0,4}(?=[\"'`])")
+# A declared type between ":" and "=" (TypeScript, Python, Kotlin, Swift, Rust). It counts only when
+# a quoted value follows, so a YAML value is never taken for a type. Every part is bounded.
+TYPE_ASSIGN = re.compile(r"(?:&(?:'static )?)?\[{0,2}[A-Za-z_][\w.]{0,80}(?:[<\[][^\"'=;]{0,80}[>\]])?\]{0,2}[?!]?"
+                         r"(?:\s{0,4}\|\s{0,4}[\w.]{1,80}){0,4}\s{0,8}=\s{0,8}(?=[\"'])")
 GENERIC_NAME = re.compile(r"(?i)password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token")
-GENERIC_VALUE = re.compile(r"([\"']?)([^'\"\s,;]{12,})")
+# The quote may be a triple one or carry a prefix, as in b"..." or @"..." (not r"...": mostly a pattern).
+GENERIC_VALUE = re.compile(r"((?:[bBuU@$]{0,2}(?:\"{3}|'{3}|[\"']))?)([^'\"\s,;]{12,})")
+# A validation rule or a dotted key ('password' => 'required|string|min:8') is not a value.
+RULE_WORDS = re.compile(r"(?:[a-z_-]+|\d{1,4})(?:[|:.](?:[a-z_-]+|\d{1,4}))+")
 NOT_A_SECRET_NAME = re.compile(r"(?i)tokens|tokenizer|token_?(?:type|count|limit|url|endpoint|file|path)")
 CODE_LIKE = re.compile(r"\(|^[A-Za-z_]\w*\.[A-Za-z_]")  # a call, or self.x / os.environ / process.env
-URL_PASSWORD = re.compile(r"(://[^:/\s@]+:)([^@\s/]+)(@)")
+# The user may be empty (redis://:password@host). A password holding "/" is matched up to a bound: without
+# one, a long run of "://" would be quadratic.
+URL_PASSWORD = re.compile(r"(://[^:/\s@]*:)([^@\s/]+|[^@\s]{1,256})(@)")
 RANDOM_LOOKING = re.compile(r"[A-Za-z0-9_+/=\-]{12,}")
 # Key material: a base64 line, a PEM header field, or a blank line inside the block. Lines kept
 # in a block are still scanned for other secrets, so a bare token after a stray header is found.
 BASE64_BODY = re.compile(r"^\s*(?:[A-Za-z0-9+/=]+|(?:Proc-Type|DEK-Info|Version|Comment): .*)?\s*$")
-# For the --context view: any assignment to a secret-ish name, whatever the value's length.
-CONTEXT_NAME = re.compile(r"(?i)pass|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token|credential|pin")
-CONTEXT_VALUE = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s,;]+")
-QUOTED = re.compile(r"(\"[^\"]{6,}\"|'[^']{6,}')")
+# For the --context view: any assignment to a secret-ish name, whatever the value's length. An unquoted
+# value may hold spaces and commas, so it runs to the end of the line.
+CONTEXT_NAME = re.compile(r"(?i)pass|pw|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token|credential|pin")
+CONTEXT_VALUE = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|.+")
+# On a line that names a secret: from the first quote to the end, since an apostrophe or an odd escape can
+# upset the pairing of quotes. On other lines: a string, also one that doesn't end on its line (a pattern
+# that needs the end is quadratic without one).
+FROM_QUOTE = re.compile(r"[\"'`].+")
+STRING = re.compile(r"([\"'`])(?:\\.|(?!\1)[^\\])*(?:\1|\\?$)")
+PLAIN_STRING = re.compile(r"[\"'`][a-z ]*[\"'`]?")
+XML_TEXT = re.compile(r"(>|\[CDATA\[)([^<>]+)")
 GENERIC_MIN_ENTROPY = 3.5
 PLACEHOLDER = re.compile(r"(?i)(example|placeholder|changeme|dummy|xxxx|your[_-]|<|\$\{|\{\{|\$\(|%\()")
 SHORT = 20  # values shorter than this get no visible prefix
 GIT_TIMEOUT_S = 120  # each short git call (rev-parse, show); the history stream itself is unbounded
+BINARY = re.compile(r'^Binary files .* and ("?b/.*) differ$')  # "and /dev/null": a deletion adds nothing
+BINARY_SHOWN = 50  # paths listed in the notice; the count covers them all
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -113,19 +140,40 @@ def mask(rule: str, value: str) -> str:
 
 
 def assignments(line: str, name: re.Pattern, value: re.Pattern):
-    """Yield (name match, value match) for each assignment whose name matches `name`, left to right.
+    """Yield (name and operator match, value match) for each assignment whose name matches `name`, left to right.
 
     Linear in the line's length. After a match the search goes on past its value; otherwise right
     after the operator, so an assignment inside a value (a URL's ?token=...) is still found.
     """
     pos = 0
     while (match := NAME_ASSIGN.search(line, pos)):
-        found = value.match(line, match.end()) if name.search(match.group(1)) else None
+        found = None
+        if name.search(match.group(1)):
+            typed = TYPE_ASSIGN.match(line, match.end()) if match.group(5) == ":" else None
+            found = value.match(line, typed.end() if typed else match.end())
         if found:
             yield match, found
             pos = found.end()
         else:
             pos = match.end()
+
+
+def generic_values(line: str):
+    """Yield (name, value, whether it counts only if it looks random) for each assignment to a secret-ish name."""
+    for match, found in assignments(line, GENERIC_NAME, GENERIC_VALUE):
+        name, in_brackets, array, optional, operator = match.groups()
+        quote, value = found.groups()
+        if not quote and (CODE_LIKE.search(value) or optional and operator == ":"):  # or TypeScript's "token?: SomeType"
+            continue
+        if operator == "=>" and quote and RULE_WORDS.fullmatch(value):
+            continue
+        # After "=>", ":=" or a key in brackets an unquoted word is mostly a variable, and a comparison or a
+        # "+=" is mostly with an ordinary word.
+        plain = operator in (":", "=") and not in_brackets and not array
+        yield name, value, not (plain or quote and operator in (":", "=", ":=", "=>"))
+    for match in DECLARED.finditer(line):
+        if GENERIC_NAME.search(match.group(1)) and (found := GENERIC_VALUE.match(line, match.end())):
+            yield match.group(1), found.group(2), True  # "password class=" in HTML has the same shape
 
 
 def find_in_line(line: str):
@@ -139,11 +187,10 @@ def find_in_line(line: str):
             if value not in seen:  # an Anthropic key also matches the OpenAI shape
                 seen.add(value)
                 yield rule, value
-    for match, found in assignments(line, GENERIC_NAME, GENERIC_VALUE):
-        name, quote, value = match.group(1), found.group(1), found.group(2)
+    for name, value, only_random in generic_values(line):
         if value in seen or PLACEHOLDER.search(value) or entropy(value) < GENERIC_MIN_ENTROPY:
             continue
-        if NOT_A_SECRET_NAME.search(name) or (not quote and CODE_LIKE.search(value)):
+        if NOT_A_SECRET_NAME.search(name) or only_random and not mixed(value, True):
             continue
         if any(pattern.search(value) for _, pattern in RULES):
             continue
@@ -163,31 +210,41 @@ def unquote_path(raw: str) -> str:
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    """One short git command. Bounded by GIT_TIMEOUT_S: in a partial clone `git show` can fetch the
+    """One short git command, its output decoded with line endings as they are. Bounded by GIT_TIMEOUT_S: in a partial clone `git show` can fetch the
     blob over the network, and a hung fetch must end the scan with an error, not stall it."""
     try:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
-                              errors="replace", check=False, timeout=GIT_TIMEOUT_S)
+        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False,
+                              timeout=GIT_TIMEOUT_S)
     except subprocess.TimeoutExpired as error:
         raise ScanError(f"git {args[0]} timed out after {GIT_TIMEOUT_S}s") from error
     except OSError as error:
         raise ScanError(f"cannot run git: {error}") from error
+    return subprocess.CompletedProcess(done.args, done.returncode, done.stdout.decode("utf-8", "replace"),
+                                       done.stderr.decode("utf-8", "replace"))
 
 
-def added_lines(repo: Path, reflog: bool):
+def added_lines(repo: Path, reflog: bool, binary: list | None = None):
     """Yield (commit, date, path, line number, hunk id, text) for every added line, oldest first.
 
     Parses the diff with a state machine, so an added line that looks like a header can't
-    change the current file, and quoted paths are decoded.
+    change the current file, and quoted paths are decoded. Lines end at a line feed only, as git
+    counts them: a carriage return inside a line stays in its text. Options that the user's git
+    config could change are set here, and attributes (-diff, binary) from .gitattributes files and
+    core.attributesFile are ignored, so they can't hide a text file. The path of each binary file version git doesn't show is
+    appended to `binary`.
     """
-    args = ["-c", "core.quotePath=false", "log", "--all", "--topo-order", "--reverse", "-p",
-            "--diff-merges=first-parent", "--no-color", "--no-ext-diff", "--no-renames",
+    # Attributes are read from this tree instead (git 2.41; an older git ignores the variable).
+    empty = git(repo, "hash-object", "-t", "tree", os.devnull).stdout.strip()
+    args = ["-c", f"core.attributesFile={os.devnull}", "-c", "core.bigFileThreshold=512m",
+            "-c", "core.quotePath=false", "-c", "log.showRoot=true", "log", "--all", "--topo-order", "--reverse", "-p",
+            "--diff-merges=first-parent", "--no-color", "--no-ext-diff", "--no-textconv",
+            "--no-renames", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0",
             "--unified=0", "--format=COMMIT %H %cI"]
     if reflog:
-        args.insert(4, "--reflog")
+        args.insert(args.index("--all") + 1, "--reflog")
     try:
         proc = subprocess.Popen(["git", "-C", str(repo), *args], stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, text=True, errors="replace")
+                                stderr=subprocess.DEVNULL, env={**os.environ, "GIT_ATTR_SOURCE": empty})
     except OSError as error:
         raise ScanError(f"cannot run git: {error}") from error
     commit = date = path = None
@@ -196,9 +253,9 @@ def added_lines(repo: Path, reflog: bool):
     in_header = False
     with proc:
         assert proc.stdout is not None
-        for raw in proc.stdout:
-            line = raw.rstrip("\n").rstrip("\r")
-            if new_left or old_left:  # inside a hunk: only +, - and \ lines
+        for raw in proc.stdout:  # bytes: text mode would also end a line at a lone carriage return
+            line = raw.rstrip(b"\n").rstrip(b"\r").decode("utf-8", "replace")
+            if new_left > 0 or old_left > 0:  # inside a hunk: only +, - and \ lines
                 if line.startswith("+"):
                     new_left -= 1
                     yield commit, date, path, lineno, hunk, line[1:]
@@ -215,6 +272,8 @@ def added_lines(repo: Path, reflog: bool):
                 target = line[4:]
                 path = None if target == "/dev/null" else unquote_path(target)
                 in_header = False
+            elif in_header and binary is not None and (match := BINARY.match(line)):
+                binary.append(unquote_path(match.group(1)))
             elif not in_header and path is not None and (match := HUNK.match(line)):
                 old_left = int(match.group(1)) if match.group(1) is not None else 1
                 lineno = int(match.group(2))
@@ -226,17 +285,19 @@ def added_lines(repo: Path, reflog: bool):
 
 def in_head(repo: Path, path: str, value: str) -> bool:
     """True when the file at path in HEAD still holds value (the secret is in the current tree)."""
-    shown = git(repo, "show", "--end-of-options", f"HEAD:{path}")
-    return shown.returncode == 0 and value in shown.stdout
+    shown = git(repo, "show", "--no-textconv", "--end-of-options", f"HEAD:{path}")
+    # A private key's lines are joined with line feeds, whatever the file's line endings are.
+    return shown.returncode == 0 and (value in shown.stdout or value in shown.stdout.replace("\r\n", "\n"))
 
 
-def scan(repo: Path, key: bytes, reflog: bool = False, allowed: frozenset = frozenset()) -> list:
+def scan(repo: Path, key: bytes, reflog: bool = False, allowed: frozenset = frozenset(),
+         binary: list | None = None) -> list:
     """Findings for every secret added anywhere in the history, one per distinct value.
 
     Each finding holds the rule, a masked form, the keyed fingerprint, the first commit and date that added
     it, its paths, and in_head (the value is still in HEAD's files). Fingerprints in allowed are skipped.
     Multi-line private keys are joined into one value. The list is sorted with in-HEAD secrets first.
-    The secret values themselves are dropped before returning.
+    The secret values themselves are dropped before returning. `binary` is filled as added_lines says.
     """
     findings: dict = {}
 
@@ -264,7 +325,7 @@ def scan(repo: Path, key: bytes, reflog: bool = False, allowed: frozenset = froz
         record("private-key", value, commit, date, path, lineno)
         key_block = None
 
-    for commit, date, path, lineno, hunk, text in added_lines(repo, reflog):
+    for commit, date, path, lineno, hunk, text in added_lines(repo, reflog, binary):
         if key_block and (key_block[0] != hunk or not (KEY_END.search(text) or BASE64_BODY.match(text))):
             close_block()  # the hunk ended, or this line isn't key material: scan it normally
         if key_block:
@@ -307,36 +368,44 @@ def context(repo: Path, spec: str, radius: int) -> str:
         raise ScanError("--context needs <commit>:<path>:<line>") from error
     # --end-of-options: a spec starting with "-" is a revision that doesn't exist, never an
     # option such as --output=<file>, which would make git write a file.
-    shown = git(repo, "show", "--end-of-options", f"{commit}:{path}")
+    shown = git(repo, "show", "--no-textconv", "--end-of-options", f"{commit}:{path}")
     if shown.returncode != 0:
         raise ScanError(f"cannot read {path} at {commit}")
     out, in_key = [], False
-    for number, text in enumerate(shown.stdout.splitlines(), start=1):
+    for number, text in enumerate(shown.stdout.removesuffix("\n").split("\n"), start=1):  # numbered as git does
         is_key_line = in_key or bool(KEY_BEGIN.search(text))
         in_key = is_key_line and not KEY_END.search(text)
         if abs(number - center) > radius:
             continue
         shown_text = "[private key material]" if is_key_line else mask_line(text, number == center)
-        out.append(f"{number:6} | {shown_text}")
+        out.append(f"{number:6} | " + shown_text.rstrip("\r").replace("\r", "␍"))  # a raw one would overwrite the line
     return "\n".join(out)
+
+
+def mask_known(text: str) -> str:
+    """Mask every secret the scanner recognises in a text."""
+    for rule, value in find_in_line(text):
+        text = text.replace(value, mask(rule, value))
+    return text
+
+
+def hidden(match: re.Match) -> str:
+    return f"…({len(match.group())} chars)"
 
 
 def mask_line(text: str, finding_line: bool = False) -> str:
     """Mask everything on a line that could be a secret, recognised or not."""
-    for rule, value in find_in_line(text):
-        text = text.replace(value, mask(rule, value))
-    pieces, pos = [], 0
-    for match, found in assignments(text, CONTEXT_NAME, CONTEXT_VALUE):
-        pieces += [text[pos:match.end()], f"…({len(found.group())} chars)"]
-        pos = found.end()
-    text = "".join(pieces) + text[pos:]
-    text = URL_PASSWORD.sub(lambda m: f"{m.group(1)}…{m.group(3)}", text)
-    # Quoted strings: all of them on the finding's own line, elsewhere any that hold a digit or symbol.
-    text = QUOTED.sub(
-        lambda m: m.group(0) if not finding_line and re.fullmatch(r"[\"'][a-z ]*[\"']", m.group(0))
-        else f"…({len(m.group(0)) - 2} chars)",
-        text,
-    )
+    named = finding_line or CONTEXT_NAME.search(text)
+    text = URL_PASSWORD.sub(lambda m: f"{m.group(1)}…{m.group(3)}", mask_known(text))
+    if named:  # a default or a concatenated part can stand anywhere on it
+        pieces, pos = [], 0
+        for match, found in assignments(text, CONTEXT_NAME, CONTEXT_VALUE):
+            pieces += [FROM_QUOTE.sub(hidden, text[pos:match.start()]), text[match.start():found.start()], hidden(found)]
+            pos = found.end()
+        text = "".join(pieces) + FROM_QUOTE.sub(hidden, text[pos:])
+        text = XML_TEXT.sub(lambda m: f"{m.group(1)}…({len(m.group(2))} chars)", text)
+    else:  # strings that hold a digit, a symbol or a capital
+        text = STRING.sub(lambda m: m.group() if PLAIN_STRING.fullmatch(m.group()) else hidden(m), text)
     return RANDOM_LOOKING.sub(
         lambda m: m.group(0) if entropy(m.group(0)) < 3.0 or m.group(0).isalpha() else f"…({len(m.group(0))} chars)",
         text,
@@ -378,6 +447,16 @@ def load_allow(path: str | None) -> frozenset:
     return frozenset(l.split("#", 1)[0].strip() for l in lines if l.split("#", 1)[0].strip())
 
 
+def report_binary(binary: list) -> None:
+    """Say on stderr which files were not scanned, so a clean result isn't read as covering them."""
+    if not binary:
+        return
+    paths = sorted(set(binary))
+    more = f" and {len(paths) - BINARY_SHOWN} more" if len(paths) > BINARY_SHOWN else ""
+    print(f"note: {len(paths)} file(s) not scanned (binary, UTF-16, or marked -diff or binary by a git attribute): "
+          + ", ".join(mask_known(path) for path in paths[:BINARY_SHOWN]) + more, file=sys.stderr)
+
+
 def main(argv: list[str]) -> int:
     """Run the scan or --context, print the findings JSON (or masked context), and return the exit status: 0 none, 1 findings, 2 error."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -398,7 +477,12 @@ def main(argv: list[str]) -> int:
         if args.context:
             print(context(repo, args.context, args.radius))
             return 0
-        findings = scan(repo, load_key(Path(args.key_file)), args.reflog, load_allow(args.allow))
+        if git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+            raise ScanError("this is a shallow clone, so most of its history is missing: run "
+                            "`git fetch --unshallow` first")
+        binary: list = []
+        findings = scan(repo, load_key(Path(args.key_file)), args.reflog, load_allow(args.allow), binary)
+        report_binary(binary)
         text = json.dumps(findings, indent=2)
         if args.out:
             Path(args.out).write_text(text + "\n")
