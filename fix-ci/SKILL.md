@@ -103,10 +103,10 @@ With `--report-only`, go to the report.
    It judges the checks' JSON, never `gh`'s watcher exit code, and retries watcher errors with backoff; they never count as an attempt. `--head` is the commit just pushed (leave it out when watching a PR you haven't checked out), so an older head's green is never taken for it. A second argument sets the time limit in seconds (default 480, short of a 600-second foreground call). Read its exit code:
    | Exit | Meaning | Next |
    |---|---|---|
-   | 0 | Every check passes or is skipped and the PR is `CLEAN` | Green |
-   | 1 | Red: the failed or cancelled checks are listed | Phase 2 |
-   | 2 | Still pending at the time limit: not red | Run it again; a check still pending after an hour goes in the report |
-   | 3 | Watcher problem (GitHub unreachable, no checks registered, or the PR's head isn't the `--head` commit or keeps moving): neither red nor green | If the head differs, compare it with `headRefOid`, then push or pull; otherwise report it, or run it again later |
+   | 0 | Every check passes or is skipped, no workflow run of the push or PR is unfinished, held for approval or unable to start, and the PR is `CLEAN` | Green |
+   | 1 | Red: the failed or cancelled checks are listed, and each workflow that "could not start" (it has no log: the workflow file is invalid) | Phase 2 |
+   | 2 | A check, or a workflow run that has yet to register its next job, is still pending at the time limit (named in the output): not red | Run it again; a check still pending after an hour goes in the report. A run that "needs approval" (a fork PR) waits for a person: report it, don't run it again |
+   | 3 | Watcher problem (GitHub unreachable, the checks or workflow runs unreadable, no checks registered, or the PR's head isn't the `--head` commit or keeps moving): neither red nor green | If the head differs, compare it with `headRefOid`, then push or pull; otherwise report it, or run it again later |
    | 4 | Checks are green but the merge state is not `CLEAN` | Not a red check: Phase 1 step 5 if `BLOCKED`, otherwise report the state |
    | 64 | Bad arguments | Fix the call |
 2. **`--default-branch`:** open the fix PR first, then watch its checks. Check that each workflow that failed on the default branch actually ran on the PR. A workflow that runs only on push, on a schedule, on tags or from `workflow_run` won't: say the fix is unverified until it merges, run it by `workflow_dispatch` on the branch only if the workflow allows that and is idempotent (never a publishing, release or deploy workflow without asking), and after the merge re-check the default branch's run. Take the PR through `pr-review` (the review threshold).
