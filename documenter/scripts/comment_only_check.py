@@ -417,8 +417,8 @@ def split_c_like(text, path):
 
     Literals are kept verbatim (their whitespace protected from normalisation), and so is any white space
     but the space and the tab. A comment is dropped but keeps its line breaks, so line numbers still match
-    the file, and leaves a space where its neighbours could join. Raises _Unsure where a string can't be
-    told from a comment.
+    the file, and leaves a space where its neighbours could join. In a Go test file the comments that hold an
+    example's expected output count as directives. Raises _Unsure where a string can't be told from a comment.
     """
     directives, pieces, pos, seen, line = [], [], 0, 0, 0
     go_test, output_line = path.endswith("_test.go"), -2  # the last line of a Go example's expected output

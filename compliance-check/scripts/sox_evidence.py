@@ -349,6 +349,7 @@ class Branch:
         self.first_merge = min(filter(None, (self.first_merge, at)), default="")
 
     def _get(self, path: str, paginate: bool = False):
+        """gh.api(), counted as a lookup; raises GhError once max_lookups have been made."""
         if self.lookups >= self.max_lookups:
             raise GhError(f"{self.max_lookups} lookups made; raise --max-lookups")
         self.lookups += 1
@@ -435,6 +436,7 @@ class Branch:
         return "exception", f"no pull request merged into {self.name}" + (f" ({named})" if named else "")
 
     def _unread(self, reason: str, pr: dict):
+        """Note a PR whose approvals are not in the pack, under the reason why."""
         self.unread.setdefault(reason, set()).add(pr["number"])
 
     def _follow(self, pr: dict, shas: set[str], pushed: bool, seen: set[int]) -> str:
